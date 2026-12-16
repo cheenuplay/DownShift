@@ -9,7 +9,7 @@ import {
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from './auth.js';
-import { type SeedStore } from './db.js';
+import { type SeedStore } from './store.js';
 import { resolveClientAddress } from './ip.js';
 import { RATE_LIMIT_POLICY } from './rate-limit-policy.js';
 

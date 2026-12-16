@@ -13,7 +13,7 @@ function expandIpv6(address: string): number[] | null {
   const missingGroups = 8 - left.length - right.length;
   if ((sections.length === 1 && missingGroups !== 0) || missingGroups < 0) return null;
   const groups = sections.length === 2
-    ? [...left, ...Array<number>(missingGroups).fill(0), ...right]
+    ? [...left, ...Array<string>(missingGroups).fill('0'), ...right]
     : left;
   const parsed = groups.map((group) => Number.parseInt(group, 16));
   return parsed.length === 8 && parsed.every((group) =>

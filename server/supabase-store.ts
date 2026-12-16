@@ -6,7 +6,7 @@ import {
   type RecentSeed,
   type SeedStats,
   type SeedStore,
-} from './db.js';
+} from './store.js';
 import { rateLimitPolicyForKey } from './rate-limit-policy.js';
 
 interface SupabaseSeedRow {
@@ -285,20 +285,4 @@ export class SupabaseSeedStore implements SeedStore {
     });
   }
 
-  async purgeRateLimits(_cutoff: number): Promise<number> {
-    await this.rpc<void>('purge_rate_limits', {});
-    return 0;
-  }
-
-  async deleteOlderThan(cutoff: number): Promise<number> {
-    const query = new URLSearchParams({
-      created_at: `lt.${new Date(cutoff).toISOString()}`,
-      select: 'id',
-    });
-    const deleted = await this.request<unknown[]>(`seed_log?${query.toString()}`, {
-      method: 'DELETE',
-      headers: { Prefer: 'return=representation' },
-    });
-    return deleted.length;
-  }
 }

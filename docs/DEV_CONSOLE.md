@@ -1,24 +1,23 @@
 # Seed logger and dev console
 
-The Node API uses the Supabase schema in [`gearup-supabase.sql`](../gearup-supabase.sql). Run the SQL once in the Supabase SQL Editor before starting the API. `/dev` is a private, noindex dashboard; it is not linked from the game.
+The Vercel API functions use the Supabase schema in [`gearup-supabase.sql`](../gearup-supabase.sql). Run the SQL once in the Supabase SQL Editor before deploying. `/dev` is a private, noindex dashboard; it is not linked from the game.
 
 ## Run
 
-Set the server-only environment values, install dependencies, and start Vite:
+Set the environment values in `.env` for local development or in Vercel project settings for deployment. Start Vite locally with:
 
 ```powershell
 npm.cmd install
 npm.cmd run dev
 ```
 
-For production, build and start the Node server:
+For production, build the static site and deploy it to Vercel. Vercel builds the functions in `api/` independently:
 
 ```powershell
 npm.cmd run build
-npm.cmd start
 ```
 
-The game remains playable if the API is unavailable, but seed logging, heartbeats, and moderation require a Node-capable host and a configured Supabase project. Static-only hosting cannot record those events.
+The game remains playable if the API is unavailable, but seed logging, heartbeats, and moderation require Vercel Functions and a configured Supabase project. Static-only hosting cannot record those events.
 
 ## Environment
 
@@ -30,9 +29,6 @@ The game remains playable if the API is unavailable, but seed logging, heartbeat
 | `SESSION_SECRET` | unset | HMAC key for eight-hour console sessions. |
 | `TRUST_PROXY` | `0` | Set to `1` only behind a trusted proxy to use forwarded IP and HTTPS headers. |
 | `ACTIVE_WINDOW_SECONDS` | `120` | Heartbeat age window used for active/inactive clients. |
-| `RETENTION_DAYS` | `0` | Seed retention; `0` keeps seed records indefinitely. |
-| `PORT` | `3000` | Production HTTP listening port. |
-
 Use the server-only service-role key; the browser anon key cannot access the locked-down tables. If the service URL or role key is missing, the game page still loads while API endpoints return `503`.
 
 ## Heartbeats, bans, and rate limits
@@ -51,7 +47,7 @@ Rate limits are atomic Supabase RPC counters, persisted across server restarts:
 | `heartbeat_ip:<ip>` | 120 | 60 seconds |
 | `admin:<ip>` | 30 | 60 seconds |
 
-Stale rate-limit rows are purged daily. Timestamps from Supabase are interpreted as UTC and shown in the browser's local time.
+Timestamps from Supabase are interpreted as UTC and shown in the browser's local time.
 
 ## Privacy
 

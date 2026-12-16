@@ -198,25 +198,27 @@ export class EngineAudio {
   private async loadEngineSamples(context: AudioContext): Promise<void> {
     const engineFilter = this.engineFilter;
     if (!engineFilter) throw new Error('Engine filter is not initialized');
-    const results = await Promise.all(ENGINE_SAMPLE_SLOTS.map(async (slot) => {
-      try {
-        const response = await fetch(slot.url);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const buffer = await context.decodeAudioData(await response.arrayBuffer());
-        const source = context.createBufferSource();
-        const gain = context.createGain();
-        gain.gain.value = 0;
-        source.buffer = buffer;
-        source.loop = true;
-        source.connect(gain);
-        gain.connect(engineFilter);
-        source.start();
-        return { source, gain, recordedRpm: slot.recordedRpm };
-      } catch (error) {
-        console.warn(`Engine sample unavailable (${slot.url}); using synthesized fallback.`, error);
-        return null;
-      }
-    }));
+    const results: (EngineSample | null)[] = await Promise.all(
+      ENGINE_SAMPLE_SLOTS.map(async (slot): Promise<EngineSample | null> => {
+        try {
+          const response = await fetch(slot.url);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const buffer = await context.decodeAudioData(await response.arrayBuffer());
+          const source = context.createBufferSource();
+          const gain = context.createGain();
+          gain.gain.value = 0;
+          source.buffer = buffer;
+          source.loop = true;
+          source.connect(gain);
+          gain.connect(engineFilter);
+          source.start();
+          return { source, gain, recordedRpm: slot.recordedRpm };
+        } catch (error) {
+          console.warn(`Engine sample unavailable (${slot.url}); using synthesized fallback.`, error);
+          return null;
+        }
+      }),
+    );
     this.engineSamples.push(...results.filter((sample): sample is EngineSample => sample !== null));
   }
 
