@@ -17,7 +17,7 @@ export class PlayerCar {
   }
 
   update(dt: number, steer: number, input: DriveInput): void {
-    this.drivetrain.update(dt, input);
+    this.drivetrain.update(dt, input, this.track.road.sampleAt(this.progress).grade);
     const speedFactor = Math.min(1, this.drivetrain.speed / 8);
     this.lateral = THREE.MathUtils.clamp(this.lateral + steer * 5.2 * speedFactor * dt, -6.5, 6.5);
     this.progress = this.track.advance(this.progress, this.drivetrain.speed * dt);

@@ -5,7 +5,7 @@ import { PlayerCar } from './player';
 import { createScene } from './scene';
 import { LANE_OFFSETS, LoopTrack } from './track';
 import { type TrafficCar, TrafficManager } from './traffic';
-import { getControls, initializeUi, showMessage, updateHud } from './ui';
+import { getControls, initializeUi, showMessage, updateClutchPedal, updateHud } from './ui';
 
 const DEFAULT_STATS = { hp: 200, massKg: 1200, redline: 7000, finalDrive: 3.7, grip: 1 };
 const container = document.getElementById('game');
@@ -96,6 +96,7 @@ function frame(now: number): void {
   lastFrame = now;
   const input = getControls();
   if (active) {
+    const clutch = updateClutchPedal(dt);
     const originShift = track.updateWindow(player.progress);
     world.camera.position.sub(originShift);
     const gapsBefore = new Map<TrafficCar, number>();
@@ -103,7 +104,7 @@ function frame(now: number): void {
     player.update(dt, input.steer, {
       throttle: input.throttle ? 1 : 0,
       brake: input.brake ? 1 : 0,
-      clutch: input.clutch,
+      clutch,
     });
     traffic.update(dt, player.progress);
     for (const car of traffic.cars) {

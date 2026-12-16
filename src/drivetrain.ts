@@ -5,6 +5,7 @@ export const IDLE_RPM = 900;
 export const GEAR_RATIOS = [0, 3.6, 2.1, 1.45, 1.1, 0.88, 0.72]; // index 0 = neutral
 const WHEEL_RADIUS = 0.32;
 const GRAVITY = 9.81;
+const ENGINE_INERTIA = 0.22;
 
 export interface CarStats {
   hp: number;          // peak power, ~80-600
@@ -17,7 +18,7 @@ export interface CarStats {
 export interface DriveInput {
   throttle: number;    // 0..1
   brake: number;       // 0..1
-  clutch: boolean;     // true = clutch pedal pressed
+  clutch: number;      // 0 = pedal up, 1 = fully pressed
 }
 
 export type DriveStatus = 'ok' | 'wheelspin' | 'revlimit' | 'stalled';
@@ -34,6 +35,7 @@ export class Drivetrain {
   events: string[] = [];     // one-shot messages; UI reads then clears
   private peakTorque = 0;    // Nm
   private lastReportedStatus: DriveStatus = 'ok';
+  slipRpm = 0;
 
   constructor(public stats: CarStats, public clutchAssist = true) {
     this.setStats(stats);
@@ -67,78 +69,99 @@ export class Drivetrain {
     this.speed = Math.min(this.speed, otherSpeed) * 0.6;
   }
 
-  update(dt: number, input: DriveInput): void {
+  update(dt: number, input: DriveInput, grade = 0): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    dt = Math.min(dt, 0.1);
     const s = this.stats;
     const thr = clamp01(input.throttle);
     const brk = clamp01(input.brake);
+    const pedal = clamp01(input.clutch);
     this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     this.status = 'ok';
 
-    const clutchIn = input.clutch || this.shiftTimer > 0;
+    const clutchPedal = this.clutchAssist && this.shiftTimer > 0 ? 1 : pedal;
+    const engagement = 1 - clutchPedal;
     const ratio = GEAR_RATIOS[this.gear] * s.finalDrive;
-    // wheel angular speed (rad/s) * ratio, converted to engine rpm (60/2pi = 9.549)
     const wheelRpm = (this.speed / WHEEL_RADIUS) * ratio * 9.549;
-    let force = 0; // drive force at the tires, N
-    let slip = 1;  // clutch slip factor (launch assist in gears 1-2)
+    this.slipRpm = this.gear > 0 ? this.rpm - wheelRpm : 0;
 
     if (this.stalled) {
       this.status = 'stalled';
-      this.rpm = Math.max(0, this.rpm - 3000 * dt);
-      if (this.gear === 0 || input.clutch) {
+      this.rpm = 0;
+      if (this.gear === 0 || clutchPedal > 0.97) {
         this.stalled = false;
         this.rpm = IDLE_RPM;
         this.events.push('Engine restarted');
       }
-    } else if (this.gear === 0 || clutchIn) {
-      // Engine free-revving: not connected to the wheels.
-      const target = IDLE_RPM + thr * (s.redline - IDLE_RPM);
-      this.rpm += (target - this.rpm) * Math.min(1, dt * (thr > 0 ? 5 : 2.5));
-    } else {
-      // Engine connected to the wheels.
-      if (wheelRpm < IDLE_RPM) {
-        if (this.gear <= 2) {
-          // Clutch slip while launching.
-          this.rpm = Math.max(wheelRpm, IDLE_RPM + thr * 2200);
-          slip = thr > 0.05 ? 0.55 : 0.2;
-        } else if (wheelRpm < IDLE_RPM * 0.65) {
-          this.stalled = true;
-          this.rpm = IDLE_RPM * 0.5;
-          this.events.push('STALLED! Press clutch');
-        } else {
-          this.rpm = Math.max(wheelRpm, IDLE_RPM * 0.7); // lugging
-          slip = 0.3;
-        }
-      } else {
-        this.rpm = wheelRpm;
-      }
+    }
 
-      if (!this.stalled) {
-        if (wheelRpm > s.redline * 1.25) {
-          this.stalled = true;
-          this.events.push('Engine blown by over-rev!');
-        } else if (this.rpm >= s.redline) {
-          // Rev limiter plus strong engine braking.
-          force = (-this.peakTorque * 0.5 * ratio) / WHEEL_RADIUS;
-          this.rpm = Math.min(this.rpm, s.redline * 1.1);
-          this.status = 'revlimit';
-        } else {
-          const x = this.rpm / s.redline;
-          const curve = Math.max(0.25, 1 - 2.2 * (x - 0.62) ** 2); // torque curve
-          const torque = thr > 0 ? this.peakTorque * curve * thr : -this.peakTorque * 0.12 * x;
-          force = ((torque * ratio * 0.9) / WHEEL_RADIUS) * (torque > 0 ? slip : 1);
-          const limit = s.grip * s.massKg * GRAVITY * 0.55; // traction limit
-          if (force > limit) {
-            force = limit;
-            this.status = 'wheelspin';
-          }
-        }
+    let engineTorque = 0;
+    if (!this.stalled) {
+      const x = this.rpm / s.redline;
+      const curve = Math.max(0.25, 1 - 2.2 * (x - 0.62) ** 2);
+      if (this.rpm >= s.redline) {
+        engineTorque = -this.peakTorque * 0.3;
+        this.status = 'revlimit';
+      } else if (thr > 0) {
+        engineTorque = this.peakTorque * curve * thr;
+      } else {
+        engineTorque = -this.peakTorque * 0.12 * x;
+      }
+      if (thr < 0.05 && this.rpm < IDLE_RPM) {
+        engineTorque += Math.min(this.peakTorque * 0.25, (IDLE_RPM - this.rpm) * 0.15);
       }
     }
 
+    let clutchTorque = 0;
+    let locked = false;
+    if (!this.stalled) {
+      let effectiveEngagement = engagement;
+      if (this.clutchAssist && this.gear > 0 && this.gear <= 2 && wheelRpm < IDLE_RPM) {
+        effectiveEngagement *= 0.55;
+      }
+      const capacity = this.peakTorque * 2.2 * effectiveEngagement * effectiveEngagement;
+      const slip = this.rpm - wheelRpm;
+      if (this.gear > 0 && effectiveEngagement > 0.02) {
+        if (effectiveEngagement > 0.97 && Math.abs(slip) < 60 && Math.abs(engineTorque) < capacity) {
+          this.rpm = wheelRpm;
+          clutchTorque = engineTorque;
+          locked = true;
+        } else {
+          clutchTorque = capacity * Math.tanh(slip / 60);
+          this.rpm = Math.max(0, this.rpm + ((engineTorque - clutchTorque) / ENGINE_INERTIA) * 9.549 * dt);
+        }
+
+        if (locked && wheelRpm > s.redline * 1.25) {
+          this.stalled = true;
+          this.rpm = 0;
+          clutchTorque = 0;
+          this.events.push('Engine blown by over-rev!');
+        } else if (this.rpm < 350 && effectiveEngagement > 0.97) {
+          this.stalled = true;
+          this.rpm = 0;
+          clutchTorque = 0;
+          this.events.push('STALLED! Press clutch');
+        }
+      } else {
+        this.rpm = Math.max(0, this.rpm + (engineTorque / ENGINE_INERTIA) * 9.549 * dt);
+        this.rpm = Math.min(this.rpm, s.redline * 1.08);
+      }
+    } else {
+      this.slipRpm = 0;
+    }
+
+    let force = (clutchTorque * ratio * 0.9) / WHEEL_RADIUS;
+    const tractionLimit = s.grip * s.massKg * GRAVITY * 0.55;
+    if (Math.abs(force) > tractionLimit) {
+      force = Math.sign(force) * tractionLimit;
+      this.status = 'wheelspin';
+    }
     const drag = 0.5 * 1.2 * 0.65 * this.speed * this.speed;
     const rolling = this.speed > 0.05 ? 0.015 * s.massKg * GRAVITY : 0;
     const braking = this.speed > 0 ? brk * s.grip * s.massKg * GRAVITY * 0.85 : 0;
-    this.speed = Math.max(0, this.speed + ((force - drag - rolling - braking) / s.massKg) * dt);
+    const gradeForce = s.massKg * GRAVITY * Math.sin(Number.isFinite(grade) ? grade : 0);
+    this.speed = Math.max(0, this.speed + ((force - drag - rolling - braking - gradeForce) / s.massKg) * dt);
+    this.slipRpm = this.gear > 0 ? this.rpm - wheelRpm : 0;
     if (this.status === 'revlimit' && this.lastReportedStatus !== 'revlimit') {
       this.events.push('REV LIMIT!');
     } else if (this.status === 'wheelspin' && this.lastReportedStatus !== 'wheelspin') {

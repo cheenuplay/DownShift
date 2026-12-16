@@ -1,4 +1,5 @@
 import { type CarStats, Drivetrain } from './drivetrain';
+import { ClutchPedal } from './clutch-pedal';
 
 export const KEY_BINDINGS = {
   throttle: ['w', 'ArrowUp'],
@@ -17,6 +18,7 @@ export interface Controls {
   brake: boolean;
   steer: number;
   clutch: boolean;
+  clutchPedal: number;
 }
 
 export interface UiActions {
@@ -34,9 +36,10 @@ const $ = <T extends HTMLElement>(id: string): T => {
   return element as T;
 };
 
-const controls: Controls = { throttle: false, brake: false, steer: 0, clutch: false };
+const controls: Controls = { throttle: false, brake: false, steer: 0, clutch: false, clutchPedal: 0 };
 const heldKeys = new Set<string>();
 const heldPointers = new Map<number, string>();
+const clutchPedal = new ClutchPedal();
 let shiftHandler: ((direction: 1 | -1) => void) | null = null;
 let messageTimeout: number | undefined;
 
@@ -110,6 +113,13 @@ export function initializeUi(
     drivetrain.clutchAssist = assist.checked;
     actions.clutchAssist(assist.checked);
   });
+  const clutchRelease = $('clutch-release') as HTMLInputElement;
+  const clutchReleaseValue = $('clutch-release-value');
+  clutchRelease.addEventListener('input', () => {
+    const seconds = Number(clutchRelease.value);
+    clutchReleaseValue.textContent = `${seconds.toFixed(2)} s`;
+    clutchPedal.releaseTime = seconds;
+  });
   $('start').addEventListener('click', () => {
     setup.classList.add('hidden');
     $('hud').classList.add('active');
@@ -121,6 +131,7 @@ export function initializeUi(
     controls.brake = false;
     controls.steer = 0;
     controls.clutch = false;
+    clutchPedal.setHeld(false);
     setup.classList.remove('hidden');
     $('hud').classList.remove('active');
     $('touch-controls').classList.remove('active');
@@ -136,6 +147,7 @@ export function initializeUi(
     controls.brake = pressed('brake');
     controls.steer = Number(pressed('steerRight')) - Number(pressed('steerLeft'));
     controls.clutch = pressed('clutch');
+    clutchPedal.setHeld(controls.clutch);
   };
   const actionForKey = (key: string): string | undefined => {
     for (const [action, keys] of Object.entries(KEY_BINDINGS)) {
@@ -191,6 +203,11 @@ export function initializeUi(
   });
 }
 
+export function updateClutchPedal(dt: number): number {
+  controls.clutchPedal = clutchPedal.update(dt);
+  return controls.clutchPedal;
+}
+
 export function updateHud(
   drivetrain: Drivetrain,
   input: Controls,
@@ -203,8 +220,10 @@ export function updateHud(
   $('rpm').textContent = Math.round(drivetrain.rpm).toLocaleString();
   $('tach-fill').setAttribute('style', `width:${Math.min(100, drivetrain.rpm / drivetrain.stats.redline * 100)}%`);
   $('shift-light').classList.toggle('on', drivetrain.shiftLight);
-  $('clutch-indicator').textContent = input.clutch ? 'CLUTCH IN' : 'CLUTCH OUT';
-  $('clutch-indicator').classList.toggle('pressed', input.clutch);
+  $('clutch-indicator').textContent = `CLUTCH ${Math.round(input.clutchPedal * 100)}%`;
+  $('clutch-indicator').classList.toggle('pressed', input.clutchPedal > 0.05);
+  $('clutch-fill').setAttribute('style', `width:${Math.round(input.clutchPedal * 100)}%`);
+  $('slip-indicator').classList.toggle('on', Math.abs(drivetrain.slipRpm) > 120);
   $('crashes').textContent = crashCount.toString();
   $('distance').textContent = distance.toFixed(1);
   $('passed').textContent = passedCount.toString();

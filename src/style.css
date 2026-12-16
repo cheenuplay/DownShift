@@ -69,10 +69,14 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 #shift-light.on { opacity: 1; text-shadow: 0 0 12px #ff543f; }
 .tach-track { height: 7px; background: linear-gradient(90deg, #859b5b 0 90%, #d44c3f 90%); border: 1px solid rgba(255,255,255,.18); }
 #tach-fill { height: 100%; width: 13%; background: var(--lime); transition: width .08s linear; }
+.clutch-track { height: 4px; margin-top: 5px; background: rgba(235,240,225,.2); }
+#clutch-fill { width: 0; height: 100%; background: var(--orange); transition: width .06s linear; }
+.clutch-info { display: flex; justify-content: space-between; margin-top: 4px; font: 9px var(--mono); color: #b6c0b5; }
+#clutch-indicator.pressed { color: var(--orange); }
+#slip-indicator { opacity: .25; color: #ff9a54; }
+#slip-indicator.on { opacity: 1; text-shadow: 0 0 10px #ff8a43; }
 .hud-bottom { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 22px; padding: 10px 14px; background: rgba(13,20,18,.78); white-space: nowrap; font-size: 10px; color: #aeb8ad; }
 .hud-bottom b { color: #f0f3e9; font-weight: 500; }
-#clutch-indicator { color: var(--lime); }
-#clutch-indicator.pressed { color: var(--orange); }
 #message { position: absolute; top: 145px; left: 50%; transform: translate(-50%, -6px); padding: 9px 15px; color: #ffe3aa; background: rgba(30, 21, 14, .85); font: 12px var(--mono); opacity: 0; transition: opacity .16s, transform .16s; white-space: nowrap; }
 #message.visible { opacity: 1; transform: translate(-50%, 0); }
 .menu-button { pointer-events: auto; position: absolute; top: 22px; right: 22px; padding: 8px 14px; background: rgba(14,20,18,.76); border: 1px solid rgba(255,255,255,.24); font: 11px var(--mono); }
