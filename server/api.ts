@@ -10,7 +10,7 @@ import {
   verifySessionToken,
 } from './auth.js';
 import { type SeedStore } from './store.js';
-import { resolveClientAddress } from './ip.js';
+import { isPublicIp, resolveClientAddress } from './ip.js';
 import { RATE_LIMIT_POLICY } from './rate-limit-policy.js';
 import { MissingConfigurationError } from './api-errors.js';
 
@@ -29,6 +29,7 @@ export interface ApiOptions {
   devPhrase: string | undefined;
   sessionSecret: string | undefined;
   trustProxy: boolean;
+  vercelDeployment: boolean;
   activeWindowSeconds: number;
   environment: {
     SUPABASE_URL: boolean;
@@ -92,16 +93,19 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-function getAddressKey(req: IncomingMessage, trustProxy: boolean): {
+function firstHeaderValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function getAddressKey(req: IncomingMessage, vercelDeployment: boolean): {
   key: string;
   ipV4: string | null;
 } {
-  const forwardedFor = req.headers['x-forwarded-for'];
-  const forwardedHeader = Array.isArray(forwardedFor) ? forwardedFor.join(',') : forwardedFor;
   const client = resolveClientAddress(
     req.socket.remoteAddress,
-    forwardedHeader,
-    trustProxy,
+    firstHeaderValue(req.headers['x-real-ip']),
+    firstHeaderValue(req.headers['x-forwarded-for']),
+    vercelDeployment,
   );
   return { key: client.address ?? 'unknown', ipV4: client.ipV4 };
 }
@@ -143,7 +147,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
     const store = options.store;
 
     if (pathname === '/api/seed' && req.method === 'POST') {
-      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestAddress = getAddressKey(req, options.vercelDeployment);
       const requestTime = now();
       if (
         requestAddress.ipV4 &&
@@ -188,7 +192,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
     }
 
     if (pathname === '/api/heartbeat' && req.method === 'POST') {
-      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestAddress = getAddressKey(req, options.vercelDeployment);
       const requestTime = now();
       if (
         requestAddress.ipV4 &&
@@ -248,7 +252,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
     }
 
     if (pathname === '/api/dev/login' && req.method === 'POST') {
-      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestAddress = getAddressKey(req, options.vercelDeployment);
       const requestTime = now();
       const loginRateLimitKey = `login:${requestAddress.key}`;
       if (!await store.isRateLimitAllowed(
@@ -354,7 +358,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         return;
       }
       if (pathname === '/api/dev/bans' && req.method === 'POST') {
-        const requestAddress = getAddressKey(req, options.trustProxy);
+        const requestAddress = getAddressKey(req, options.vercelDeployment);
         if (!await store.hitRateLimit(
           `admin:${requestAddress.key}`,
           RATE_LIMIT_POLICY.admin.limit,
@@ -380,6 +384,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         const reason = body?.reason;
         if (
           isIP(ipV4) !== 4 ||
+          !isPublicIp(ipV4) ||
           (duration !== '1_week' && duration !== 'permanent') ||
           (reason !== undefined &&
             reason !== null &&
@@ -398,7 +403,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         return;
       }
       if (pathname === '/api/dev/unban' && req.method === 'POST') {
-        const requestAddress = getAddressKey(req, options.trustProxy);
+        const requestAddress = getAddressKey(req, options.vercelDeployment);
         if (!await store.hitRateLimit(
           `admin:${requestAddress.key}`,
           RATE_LIMIT_POLICY.admin.limit,

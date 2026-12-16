@@ -70,23 +70,28 @@ export function isPublicIp(address: string): boolean {
 }
 
 function toClientAddress(address: string | null): ClientAddress {
+  const publicIpv4 = address && isIP(address) === 4 && isPublicIp(address)
+    ? address
+    : null;
   return {
-    address,
-    ipV4: address && isIP(address) === 4 ? address : null,
+    address: publicIpv4,
+    ipV4: publicIpv4,
   };
 }
 
 export function resolveClientAddress(
   remoteAddress: string | undefined,
+  realIp: string | undefined,
   forwardedFor: string | undefined,
-  trustProxy: boolean,
+  vercelDeployment: boolean,
 ): ClientAddress {
-  if (trustProxy && forwardedFor) {
-    const firstPublicAddress = forwardedFor
-      .split(',')
-      .map((part) => normalizeIp(part))
-      .find((address) => address !== null && isPublicIp(address));
-    if (firstPublicAddress) return toClientAddress(firstPublicAddress);
+  if (vercelDeployment) {
+    const preferredAddress = normalizeIp(realIp);
+    if (preferredAddress) return toClientAddress(preferredAddress);
+
+    const firstForwardedAddress = normalizeIp(forwardedFor?.split(',')[0]);
+    return toClientAddress(firstForwardedAddress);
   }
+
   return toClientAddress(normalizeIp(remoteAddress));
 }

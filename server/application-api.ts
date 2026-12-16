@@ -62,6 +62,7 @@ export function createApplicationApiMiddleware(
     devPhrase,
     sessionSecret,
     trustProxy: env.TRUST_PROXY === '1',
+    vercelDeployment: env.VERCEL === '1',
     activeWindowSeconds,
     environment: {
       SUPABASE_URL: isSet(env.SUPABASE_URL),
