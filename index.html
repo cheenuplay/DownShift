@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#111916" />
+    <title>GEAR Up: DownShift</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="game"></div>
+    <main id="setup" class="overlay">
+      <section class="panel setup-panel">
+        <p class="eyebrow">MANUAL DRIVING SIMULATOR</p>
+        <h1>GEAR <span>UP</span><br />DownShift</h1>
+        <p class="intro">Find the bite point. Match your revs. Keep it between the lines.</p>
+        <div class="settings-grid">
+          <label>Power <output id="power-value">200 hp</output><input id="power" type="range" min="80" max="600" value="200" /></label>
+          <label>Weight <output id="weight-value">1200 kg</output><input id="weight" type="range" min="800" max="2200" value="1200" /></label>
+          <label>Redline <output id="redline-value">7000 rpm</output><input id="redline" type="range" min="5500" max="9500" step="100" value="7000" /></label>
+          <label>Final drive <output id="final-drive-value">3.7</output><input id="final-drive" type="range" min="2.6" max="4.8" step="0.1" value="3.7" /></label>
+          <label>Tire grip <output id="grip-value">1.0</output><input id="grip" type="range" min="0.7" max="1.3" step="0.1" value="1.0" /></label>
+          <label>Traffic density <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
+        </div>
+        <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist</label>
+        <div class="panel-actions">
+          <button id="start" class="primary">Start in neutral</button>
+        </div>
+        <p class="setup-help">W / ↑ gas · S / ↓ brake · A / D steer · Space clutch · Q / E shift</p>
+      </section>
+    </main>
+    <aside id="hud" aria-live="polite">
+      <div class="hud-top">
+        <div class="readout"><span class="label">SPEED</span><strong><span id="speed">0</span><small> km/h</small></strong></div>
+        <div class="readout gear-readout"><span class="label">GEAR</span><strong id="gear">N</strong></div>
+        <div class="readout"><span class="label">ENGINE</span><strong><span id="rpm">900</span><small> rpm</small></strong></div>
+      </div>
+      <div class="tach"><div class="tach-scale"><span>RPM</span><span id="shift-light">SHIFT</span></div><div class="tach-track"><div id="tach-fill"></div><div class="tach-redline"></div></div></div>
+      <div class="hud-bottom">
+        <span id="clutch-indicator">CLUTCH OUT</span><span>CRASH <b id="crashes">0</b></span>
+        <span>DIST <b id="distance">0.0</b> m</span><span>PASS <b id="passed">0</b></span>
+      </div>
+      <div id="message" role="status"></div>
+      <button id="menu" class="menu-button">Menu</button>
+      <p class="key-hints">C camera · M mute</p>
+    </aside>
+    <div id="touch-controls" aria-label="Driving controls">
+      <div class="touch-cluster steering-cluster">
+        <button data-control="steerLeft">◀</button><button data-control="steerRight">▶</button>
+      </div>
+      <div class="touch-cluster shift-cluster">
+        <button data-action="shiftDown">Q</button><button data-control="clutch">CL</button><button data-action="shiftUp">E</button>
+      </div>
+      <div class="touch-cluster pedal-cluster">
+        <button data-control="brake">BRAKE</button><button data-control="throttle" class="gas">GAS</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
