@@ -36,6 +36,23 @@
       </section>
 
       <section id="dashboard" class="hidden" aria-live="polite">
+        <section class="panel system-health" aria-live="polite">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">CONFIGURATION</p>
+              <h2>System health</h2>
+            </div>
+            <strong id="health-summary" class="health-unavailable">Checking...</strong>
+          </div>
+          <div class="health-checks">
+            <span>SUPABASE_URL <strong id="health-url">Checking</strong></span>
+            <span>SECRET_KEY <strong id="health-key">Checking</strong></span>
+            <span>DEV_PHRASE <strong id="health-phrase">Checking</strong></span>
+            <span>SESSION_SECRET <strong id="health-session">Checking</strong></span>
+          </div>
+          <p id="health-error" class="health-error hidden"></p>
+        </section>
+
         <div class="metrics primary-metrics">
           <article class="panel metric"><span>Tracked clients</span><strong id="total-users">0</strong></article>
           <article class="panel metric"><span>Active clients</span><strong id="active-users">0</strong></article>

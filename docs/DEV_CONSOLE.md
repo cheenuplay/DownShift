@@ -23,13 +23,17 @@ The game remains playable if the API is unavailable, but seed logging, heartbeat
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SUPABASE_URL` | unset | Supabase project URL; `VITE_SUPABASE_URL` is accepted as a public URL fallback. |
-| `SUPABASE_SERVICE_ROLE_KEY` | unset | Server-only credential for PostgREST and RPC calls. Never expose it to browser code or use a `VITE_` prefix. |
+| `SUPABASE_URL` | unset | Supabase project URL; `VITE_SUPABASE_URL` is also accepted as a fallback. |
+| `SUPABASE_SECRET_KEY` | unset | Preferred server-only Supabase key. |
+| `SUPABASE_SERVICE_ROLE_KEY` | unset | Legacy server-only key accepted when `SUPABASE_SECRET_KEY` is unset. Never expose either key to browser code or use a `VITE_` prefix. |
 | `DEV_PHRASE` | unset | Secret phrase accepted by the `/dev` login. |
 | `SESSION_SECRET` | unset | HMAC key for eight-hour console sessions. |
 | `TRUST_PROXY` | `0` | Set to `1` only behind a trusted proxy to use forwarded IP and HTTPS headers. |
 | `ACTIVE_WINDOW_SECONDS` | `120` | Heartbeat age window used for active/inactive clients. |
-Use the server-only service-role key; the browser anon key cannot access the locked-down tables. If the service URL or role key is missing, the game page still loads while API endpoints return `503`.
+
+Set `SUPABASE_URL` and exactly one of `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY` in Vercel's server environment. `VITE_SUPABASE_ANON_KEY` is public and is not accepted by the server API. If required server configuration is missing, requests return `503` with `{"error":"config_missing"}` and the server logs the missing variable names without secret values.
+
+The authenticated `GET /api/dev/health` endpoint and the dashboard's System health card report configuration presence and whether the `dev_stats` RPC responds.
 
 ## Heartbeats, bans, and rate limits
 

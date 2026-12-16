@@ -1,29 +1,112 @@
-import { createApiMiddleware } from './api.js';
+import { createApiMiddleware, type ApiMiddleware } from './api.js';
+import { MissingConfigurationError, SupabaseCallError, redactSecrets } from './api-errors.js';
 import { SupabaseSeedStore } from './supabase-store.js';
+
+function isSet(value: string | undefined): boolean {
+  return Boolean(value?.trim());
+}
+
+function createHealthErrorReporter(secrets: readonly (string | undefined)[]) {
+  return (error: unknown): string => {
+    if (error instanceof MissingConfigurationError) {
+      const message = redactSecrets(error.message, secrets);
+      console.error(`[api] Supabase health check unavailable: ${message}`);
+      return `config_missing: ${message}`;
+    }
+    if (error instanceof SupabaseCallError) {
+      const message = redactSecrets(error.supabaseMessage, secrets);
+      console.error(
+        `[api] Supabase call ${error.operation} failed (code ${error.code}): ${message}`,
+      );
+      return `${error.code}: ${message}`;
+    }
+    const message = redactSecrets(
+      error instanceof Error ? error.message : String(error),
+      secrets,
+    );
+    console.error(`[api] Supabase health check failed: ${message}`);
+    return message;
+  };
+}
 
 export function createApplicationApiMiddleware(
   env: NodeJS.ProcessEnv = process.env,
-) {
-  const supabaseUrl = env.SUPABASE_URL?.trim() || env.VITE_SUPABASE_URL?.trim();
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  const store = supabaseUrl && serviceRoleKey
-    ? new SupabaseSeedStore(supabaseUrl, serviceRoleKey)
-    : undefined;
+): ApiMiddleware {
+  const supabaseUrl = env.SUPABASE_URL?.trim() || env.VITE_SUPABASE_URL?.trim() || undefined;
+  const secretKey = env.SUPABASE_SECRET_KEY?.trim() ||
+    env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    undefined;
+  const devPhrase = env.DEV_PHRASE?.trim() || undefined;
+  const sessionSecret = env.SESSION_SECRET?.trim() || undefined;
+  const store = new SupabaseSeedStore(supabaseUrl, secretKey);
   const configuredActiveWindow = Number(env.ACTIVE_WINDOW_SECONDS);
   const activeWindowSeconds = Number.isSafeInteger(configuredActiveWindow) &&
       configuredActiveWindow > 0
     ? configuredActiveWindow
     : 120;
+  const secrets = [
+    supabaseUrl,
+    secretKey,
+    devPhrase,
+    sessionSecret,
+    env.SUPABASE_URL,
+    env.VITE_SUPABASE_URL,
+    env.SUPABASE_SECRET_KEY,
+    env.SUPABASE_SERVICE_ROLE_KEY,
+    env.DEV_PHRASE,
+    env.SESSION_SECRET,
+  ];
 
-  if (!store) {
-    console.warn('Supabase API disabled; configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
-  }
-
-  return createApiMiddleware({
+  const middleware = createApiMiddleware({
     store,
-    devPhrase: env.DEV_PHRASE,
-    sessionSecret: env.SESSION_SECRET,
+    devPhrase,
+    sessionSecret,
     trustProxy: env.TRUST_PROXY === '1',
     activeWindowSeconds,
+    environment: {
+      SUPABASE_URL: isSet(env.SUPABASE_URL),
+      SECRET_KEY: isSet(secretKey),
+      DEV_PHRASE: isSet(devPhrase),
+      SESSION_SECRET: isSet(sessionSecret),
+    },
+    reportHealthError: createHealthErrorReporter(secrets),
   });
+
+  return (req, res, next): void => {
+    middleware(req, res, (error?: unknown) => {
+      if (!error) {
+        next();
+        return;
+      }
+
+      if (error instanceof MissingConfigurationError) {
+        const message = redactSecrets(error.message, secrets);
+        console.error(`[api] Configuration error: ${message}`);
+        res.statusCode = 503;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: 'config_missing' }));
+        return;
+      }
+
+      if (error instanceof SupabaseCallError) {
+        const message = redactSecrets(error.supabaseMessage, secrets);
+        console.error(
+          `[api] Supabase call ${error.operation} failed (code ${error.code}): ${message}`,
+        );
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: 'db_error' }));
+        return;
+      }
+
+      const message = redactSecrets(
+        error instanceof Error ? error.message : String(error),
+        secrets,
+      );
+      console.error(`[api] Internal API error: ${message}`);
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'internal_error' }));
+    });
+  };
 }

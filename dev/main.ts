@@ -43,6 +43,17 @@ interface RateLimit {
   windowSeconds: number;
 }
 
+interface SystemHealth {
+  env: {
+    SUPABASE_URL: boolean;
+    SECRET_KEY: boolean;
+    DEV_PHRASE: boolean;
+    SESSION_SECRET: boolean;
+  };
+  supabaseReachable: boolean;
+  supabaseError: string | null;
+}
+
 class SessionExpiredError extends Error {}
 
 function element<T extends HTMLElement>(id: string): T {
@@ -270,6 +281,30 @@ function renderStats(stats: DashboardStats): void {
   renderRecentSeeds(stats.recent);
 }
 
+function renderSystemHealth(health: SystemHealth): void {
+  const summary = element<HTMLElement>('health-summary');
+  summary.textContent = health.supabaseReachable
+    ? 'Supabase reachable'
+    : 'Supabase unavailable';
+  summary.className = health.supabaseReachable ? 'health-ok' : 'health-fail';
+
+  const environmentRows: Array<[string, boolean]> = [
+    ['health-url', health.env.SUPABASE_URL],
+    ['health-key', health.env.SECRET_KEY],
+    ['health-phrase', health.env.DEV_PHRASE],
+    ['health-session', health.env.SESSION_SECRET],
+  ];
+  for (const [id, configured] of environmentRows) {
+    const value = element<HTMLElement>(id);
+    value.textContent = configured ? 'Set' : 'Missing';
+    value.className = configured ? 'health-ok' : 'health-fail';
+  }
+
+  const error = element<HTMLParagraphElement>('health-error');
+  error.textContent = health.supabaseError ?? '';
+  error.classList.toggle('hidden', health.supabaseError === null);
+}
+
 async function dashboardJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: 'no-store' });
   if (response.status === 401) throw new SessionExpiredError();
@@ -292,12 +327,27 @@ async function refreshDashboard(): Promise<void> {
   if (refreshing) return;
   refreshing = true;
   try {
+    const healthRequest = dashboardJson<SystemHealth>('/api/dev/health')
+      .then(renderSystemHealth)
+      .catch((error: unknown) => {
+        if (error instanceof SessionExpiredError) {
+          showLogin('Your session expired. Enter the phrase again.');
+          return;
+        }
+        const summary = element<HTMLElement>('health-summary');
+        summary.textContent = 'Health check failed';
+        summary.className = 'health-fail';
+        const detail = element<HTMLParagraphElement>('health-error');
+        detail.textContent = 'Unable to retrieve system health.';
+        detail.classList.remove('hidden');
+      });
     const [stats, heartbeats, bans, rateLimits] = await Promise.all([
       dashboardJson<DashboardStats>('/api/dev/stats'),
       dashboardJson<Heartbeat[]>('/api/dev/heartbeats'),
       dashboardJson<IpBan[]>('/api/dev/bans'),
       dashboardJson<RateLimit[]>('/api/dev/rate-limits'),
     ]);
+    await healthRequest;
     renderStats(stats);
     renderHeartbeats(heartbeats, stats.activeWindowSeconds);
     renderBans(bans);
@@ -413,7 +463,7 @@ logoutButton.addEventListener('click', () => {
   });
 });
 
-void fetch('/api/dev/stats', { cache: 'no-store' }).then((response) => {
+void fetch('/api/dev/health', { cache: 'no-store' }).then((response) => {
   if (response.ok) showDashboard();
   else if (response.status !== 401) {
     loginMessage.textContent = 'Console unavailable. Check the Supabase server configuration.';

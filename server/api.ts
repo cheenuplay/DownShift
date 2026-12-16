@@ -12,6 +12,7 @@ import {
 import { type SeedStore } from './store.js';
 import { resolveClientAddress } from './ip.js';
 import { RATE_LIMIT_POLICY } from './rate-limit-policy.js';
+import { MissingConfigurationError } from './api-errors.js';
 
 const MAX_BODY_BYTES = 8_192;
 const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,11 +25,18 @@ export type ApiMiddleware = (
 ) => void;
 
 export interface ApiOptions {
-  store: SeedStore | undefined;
+  store: SeedStore;
   devPhrase: string | undefined;
   sessionSecret: string | undefined;
   trustProxy: boolean;
   activeWindowSeconds: number;
+  environment: {
+    SUPABASE_URL: boolean;
+    SECRET_KEY: boolean;
+    DEV_PHRASE: boolean;
+    SESSION_SECRET: boolean;
+  };
+  reportHealthError: (error: unknown) => string;
   now?: () => number;
 }
 
@@ -133,10 +141,6 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       return;
     }
     const store = options.store;
-    if (!store) {
-      failureResponse(res, 503, 'Supabase service is not configured');
-      return;
-    }
 
     if (pathname === '/api/seed' && req.method === 'POST') {
       const requestAddress = getAddressKey(req, options.trustProxy);
@@ -258,8 +262,10 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       }
 
       if (!options.devPhrase || !options.sessionSecret) {
-        failureResponse(res, 503, 'Console unavailable');
-        return;
+        const missing: string[] = [];
+        if (!options.devPhrase) missing.push('DEV_PHRASE');
+        if (!options.sessionSecret) missing.push('SESSION_SECRET');
+        throw new MissingConfigurationError(missing);
       }
 
       let bodyValue: unknown;
@@ -311,6 +317,23 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       const token = getCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
       if (!options.sessionSecret || !verifySessionToken(token, options.sessionSecret, now())) {
         failureResponse(res, 401, 'Authentication required');
+        return;
+      }
+
+      if (pathname === '/api/dev/health' && req.method === 'GET') {
+        let supabaseReachable = false;
+        let supabaseError: string | null = null;
+        try {
+          await store.checkHealth(options.activeWindowSeconds);
+          supabaseReachable = true;
+        } catch (error) {
+          supabaseError = options.reportHealthError(error);
+        }
+        sendJson(res, 200, {
+          env: options.environment,
+          supabaseReachable,
+          supabaseError,
+        });
         return;
       }
 

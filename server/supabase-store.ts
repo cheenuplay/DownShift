@@ -1,3 +1,4 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   type BanDuration,
   type BanRecord,
@@ -7,10 +8,12 @@ import {
   type SeedStats,
   type SeedStore,
 } from './store.js';
+import { SupabaseCallError, MissingConfigurationError, errorMessage } from './api-errors.js';
 import { rateLimitPolicyForKey } from './rate-limit-policy.js';
+import { type SupabaseDatabase } from './supabase-database.js';
 
 interface SupabaseSeedRow {
-  id: number | string;
+  id: number;
   seed: string;
   ip_v4: string | null;
   created_at: string;
@@ -24,11 +27,10 @@ interface SupabaseHeartbeatRow {
   last_seen: string;
 }
 
-interface SupabaseRateLimitRow {
-  key: string;
-  window_start: string;
-  hits: number;
-}
+type SupabaseResult<T> = {
+  data: T;
+  error: { code: string; message: string } | null;
+};
 
 function objectValue(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -52,6 +54,24 @@ function timestampValue(value: string, name: string): number {
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) throw new Error(`Supabase response has invalid ${name}`);
   return parsed;
+}
+
+function requiredRows<T>(rows: T[] | null, name: string): T[] {
+  if (rows === null) throw new Error(`Supabase response has no ${name} rows`);
+  return rows;
+}
+
+function requiredBoolean(value: boolean | null, name: string): boolean {
+  if (typeof value !== 'boolean') throw new Error(`Supabase response has invalid ${name}`);
+  return value;
+}
+
+function mapResponse<T>(operation: string, map: () => T): T {
+  try {
+    return map();
+  } catch (error) {
+    throw new SupabaseCallError(operation, 'INVALID_RESPONSE', errorMessage(error));
+  }
 }
 
 function mapSeed(row: SupabaseSeedRow): RecentSeed {
@@ -106,174 +126,205 @@ function mapBan(value: unknown): BanRecord {
 }
 
 export class SupabaseSeedStore implements SeedStore {
-  private readonly baseUrl: URL;
+  private clientValue: SupabaseClient<SupabaseDatabase> | undefined;
 
   constructor(
-    supabaseUrl: string,
-    private readonly serviceRoleKey: string,
-    private readonly fetcher: typeof fetch = fetch,
-  ) {
-    this.baseUrl = new URL(supabaseUrl);
-    if (
-      this.baseUrl.protocol !== 'https:' &&
-      this.baseUrl.hostname !== 'localhost' &&
-      this.baseUrl.hostname !== '127.0.0.1'
-    ) {
-      throw new Error('Supabase URL must use HTTPS');
+    private readonly supabaseUrl: string | undefined,
+    private readonly secretKey: string | undefined,
+    private readonly fetcher?: typeof fetch,
+  ) {}
+
+  private client(): SupabaseClient<SupabaseDatabase> {
+    if (this.clientValue) return this.clientValue;
+
+    const supabaseUrl = this.supabaseUrl;
+    const secretKey = this.secretKey;
+    const missingVariables: string[] = [];
+    if (!supabaseUrl) missingVariables.push('SUPABASE_URL or VITE_SUPABASE_URL');
+    if (!secretKey) {
+      missingVariables.push('SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY');
     }
-    if (!serviceRoleKey.trim()) throw new Error('Supabase service-role key is required');
-  }
-
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const url = new URL(`/rest/v1/${path}`, this.baseUrl);
-    const headers = new Headers(init.headers);
-    headers.set('apikey', this.serviceRoleKey);
-    headers.set('Authorization', `Bearer ${this.serviceRoleKey}`);
-    headers.set('Accept', 'application/json');
-    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
-
-    const response = await this.fetcher(url, {
-      ...init,
-      headers,
-      cache: 'no-store',
-    });
-    if (!response.ok) {
-      throw new Error(`Supabase request failed with HTTP ${response.status}`);
+    if (missingVariables.length > 0) {
+      throw new MissingConfigurationError(missingVariables);
     }
-    if (response.status === 204) return undefined as T;
-    return await response.json() as T;
+    if (!supabaseUrl || !secretKey) throw new MissingConfigurationError(missingVariables);
+
+    const clientOptions = {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      ...(this.fetcher ? { global: { fetch: this.fetcher } } : {}),
+    };
+    try {
+      this.clientValue = createClient<SupabaseDatabase>(
+        supabaseUrl,
+        secretKey,
+        clientOptions,
+      );
+    } catch (error) {
+      throw new SupabaseCallError('createClient', 'CLIENT_INIT', errorMessage(error));
+    }
+    return this.clientValue;
   }
 
-  private async rpc<T>(functionName: string, args: Record<string, unknown>): Promise<T> {
-    return this.request<T>(`rpc/${functionName}`, {
-      method: 'POST',
-      body: JSON.stringify(args),
-    });
+  private async run<T>(
+    operation: string,
+    request: () => PromiseLike<SupabaseResult<T>>,
+  ): Promise<T> {
+    try {
+      const { data, error } = await request();
+      if (error) throw new SupabaseCallError(operation, error.code, error.message);
+      return data;
+    } catch (error) {
+      if (error instanceof SupabaseCallError || error instanceof MissingConfigurationError) {
+        throw error;
+      }
+      throw new SupabaseCallError(operation, 'NETWORK', errorMessage(error));
+    }
   }
 
-  private async rows<T>(table: string, query: Record<string, string>): Promise<T[]> {
-    const params = new URLSearchParams(query);
-    return this.request<T[]>(`${table}?${params.toString()}`);
-  }
-
-  async insertSeed(seed: string, ipV4: string | null): Promise<void> {
-    await this.request<void>('seed_log', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify([{ seed, ip_v4: ipV4 }]),
-    });
+  async insertSeed(seed: string, ipV4: string | null, createdAt: number): Promise<void> {
+    await this.run('insert seed_log', () => this.client()
+      .from('seed_log')
+      .insert({
+        seed,
+        ip_v4: ipV4,
+        created_at: new Date(createdAt).toISOString(),
+      }));
   }
 
   async getStats(_now: number, activeWindowSeconds: number): Promise<SeedStats> {
+    const client = this.client();
     const [statsValue, seedRows] = await Promise.all([
-      this.rpc<unknown>('dev_stats', {
+      this.run('rpc dev_stats', () => client.rpc('dev_stats', {
         p_active_window: `${activeWindowSeconds} seconds`,
-      }),
-      this.rows<SupabaseSeedRow>('seed_log', {
-        select: 'id,seed,ip_v4,created_at',
-        order: 'created_at.desc',
-        limit: '50',
-      }),
+      })),
+      this.run('select seed_log', () => client
+        .from('seed_log')
+        .select('id,seed,ip_v4,created_at')
+        .order('created_at', { ascending: false })
+        .limit(50)),
     ]);
-    const stats = objectValue(statsValue);
-    const totalUsers = numberValue(stats.total_users, 'total users');
-    const activeUsers = numberValue(stats.active_users, 'active users');
-    return {
-      totalUsers,
-      activeUsers,
-      inactiveUsers: numberValue(stats.inactive_users, 'inactive users'),
-      totalSeeds: numberValue(stats.total_seeds, 'total seeds'),
-      seeds24h: numberValue(stats.seeds_24h, '24-hour seeds'),
-      unknownIpSeeds: numberValue(stats.unknown_ip_seeds, 'unknown-IP seeds'),
-      activeBans: numberValue(stats.active_bans, 'active bans'),
-      activeWindowSeconds,
-      recent: seedRows.map(mapSeed),
-    };
+    return mapResponse('map dev_stats and seed_log response', () => {
+      const stats = objectValue(statsValue);
+      const totalUsers = numberValue(stats.total_users, 'total users');
+      const activeUsers = numberValue(stats.active_users, 'active users');
+      return {
+        totalUsers,
+        activeUsers,
+        inactiveUsers: numberValue(stats.inactive_users, 'inactive users'),
+        totalSeeds: numberValue(stats.total_seeds, 'total seeds'),
+        seeds24h: numberValue(stats.seeds_24h, '24-hour seeds'),
+        unknownIpSeeds: numberValue(stats.unknown_ip_seeds, 'unknown-IP seeds'),
+        activeBans: numberValue(stats.active_bans, 'active bans'),
+        activeWindowSeconds,
+        recent: requiredRows(seedRows, 'seed_log').map(mapSeed),
+      };
+    });
   }
 
-  async isIpBanned(ipV4: string): Promise<boolean> {
-    return this.rpc<boolean>('is_ip_banned', { p_ip: ipV4 });
+  async checkHealth(activeWindowSeconds: number): Promise<void> {
+    const client = this.client();
+    await this.run('rpc dev_stats', () => client.rpc('dev_stats', {
+      p_active_window: `${activeWindowSeconds} seconds`,
+    }));
+  }
+
+  async isIpBanned(ipV4: string, _now: number): Promise<boolean> {
+    const result = await this.run('rpc is_ip_banned', () => this.client()
+      .rpc('is_ip_banned', { p_ip: ipV4 }));
+    return mapResponse('map is_ip_banned response', () => requiredBoolean(result, 'ban status'));
   }
 
   async hitRateLimit(
     key: string,
     limit: number,
     windowSeconds: number,
+    _now: number,
   ): Promise<boolean> {
-    return this.rpc<boolean>('hit_rate_limit', {
+    const result = await this.run('rpc hit_rate_limit', () => this.client().rpc('hit_rate_limit', {
       p_key: key,
       p_limit: limit,
       p_window_seconds: windowSeconds,
-    });
+    }));
+    return mapResponse('map hit_rate_limit response', () => requiredBoolean(result, 'rate-limit status'));
   }
 
   async isRateLimitAllowed(
     key: string,
     limit: number,
     windowSeconds: number,
+    _now: number,
   ): Promise<boolean> {
-    return this.rpc<boolean>('check_rate_limit', {
+    const result = await this.run('rpc check_rate_limit', () => this.client().rpc('check_rate_limit', {
       p_key: key,
       p_limit: limit,
       p_window_seconds: windowSeconds,
-    });
+    }));
+    return mapResponse('map check_rate_limit response', () => requiredBoolean(result, 'rate-limit status'));
   }
 
   async recordHeartbeat(
     clientId: string,
     ipV4: string | null,
     seed: string | null,
+    _now: number,
   ): Promise<void> {
-    await this.rpc<void>('record_heartbeat', {
+    await this.run('rpc record_heartbeat', () => this.client().rpc('record_heartbeat', {
       p_client_id: clientId,
       p_ip: ipV4,
       p_seed: seed,
-    });
+    }));
   }
 
   async getHeartbeats(limit: number): Promise<HeartbeatRecord[]> {
-    const rows = await this.rows<SupabaseHeartbeatRow>('heartbeat', {
-      select: 'client_id,ip_v4,seed,first_seen,last_seen',
-      order: 'last_seen.desc',
-      limit: String(limit),
-    });
-    return rows.map(mapHeartbeat);
+    const rows = await this.run('select heartbeat', () => this.client()
+      .from('heartbeat')
+      .select('client_id,ip_v4,seed,first_seen,last_seen')
+      .order('last_seen', { ascending: false })
+      .limit(limit));
+    return mapResponse('map heartbeat response', () => requiredRows(rows, 'heartbeat').map(mapHeartbeat));
   }
 
   async getActiveBans(_now: number): Promise<BanRecord[]> {
-    const rows = await this.rows<unknown>('active_bans', {
-      select: 'id,ip_v4,reason,banned_at,expires_at,permanent',
-      order: 'banned_at.desc',
-    });
-    return rows.map(mapBan);
+    const rows = await this.run('select active_bans', () => this.client()
+      .from('active_bans')
+      .select('id,ip_v4,reason,banned_at,expires_at,permanent')
+      .order('banned_at', { ascending: false }));
+    return mapResponse('map active_bans response', () => requiredRows(rows, 'active_bans').map(mapBan));
   }
 
   async banIp(
     ipV4: string,
     duration: BanDuration,
     reason: string | null,
+    _now: number,
   ): Promise<BanRecord> {
-    const value = await this.rpc<unknown>('ban_ip', {
+    const value = await this.run('rpc ban_ip', () => this.client().rpc('ban_ip', {
       p_ip: ipV4,
       p_duration: duration,
       p_reason: reason,
-    });
-    return mapBan(rpcRow(value));
+    }));
+    return mapResponse('map ban_ip response', () => mapBan(rpcRow(value)));
   }
 
-  async unbanIp(ipV4: string): Promise<number> {
-    const value = await this.rpc<unknown>('unban_ip', { p_ip: ipV4 });
-    return numberValue(value, 'unban count');
+  async unbanIp(ipV4: string, _now: number): Promise<number> {
+    const count = await this.run('rpc unban_ip', () => this.client().rpc('unban_ip', {
+      p_ip: ipV4,
+    }));
+    return mapResponse('map unban_ip response', () => numberValue(count, 'unban count'));
   }
 
   async getRateLimits(now: number, limit: number): Promise<RateLimitRecord[]> {
-    const rows = await this.rows<SupabaseRateLimitRow>('rate_limits', {
-      select: 'key,window_start,hits',
-      window_start: `gte.${new Date(now - 24 * 60 * 60 * 1000).toISOString()}`,
-      order: 'window_start.desc',
-      limit: String(limit),
-    });
-    return rows.map((row) => {
+    const rows = await this.run('select rate_limits', () => this.client()
+      .from('rate_limits')
+      .select('key,window_start,hits')
+      .gte('window_start', new Date(now - 24 * 60 * 60 * 1000).toISOString())
+      .order('window_start', { ascending: false })
+      .limit(limit));
+    return mapResponse('map rate_limits response', () => requiredRows(rows, 'rate_limits').map((row) => {
       const policy = rateLimitPolicyForKey(row.key);
       return {
         key: row.key,
@@ -282,7 +333,6 @@ export class SupabaseSeedStore implements SeedStore {
         limit: policy.limit,
         windowSeconds: policy.windowSeconds,
       };
-    });
+    }));
   }
-
 }

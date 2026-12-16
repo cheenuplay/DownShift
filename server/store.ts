@@ -48,6 +48,7 @@ export interface SeedStats {
 export interface SeedStore {
   insertSeed(seed: string, ipV4: string | null, createdAt: number): Promise<void>;
   getStats(now: number, activeWindowSeconds: number): Promise<SeedStats>;
+  checkHealth(activeWindowSeconds: number): Promise<void>;
   isIpBanned(ipV4: string, now: number): Promise<boolean>;
   isRateLimitAllowed(
     key: string,
