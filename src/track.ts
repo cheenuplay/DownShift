@@ -6,6 +6,10 @@ const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
 const SEGMENTS = 900;
 
 class OvalPath extends THREE.Curve<THREE.Vector3> {
+  constructor() {
+    super();
+  }
+
   getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
     const angle = t * Math.PI * 2;
     return target.set(112 * Math.cos(angle), 0, 84 * Math.sin(angle));

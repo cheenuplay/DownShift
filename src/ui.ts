@@ -57,7 +57,6 @@ export function initializeUi(
   actions: UiActions,
 ): void {
   const setup = $('setup');
-  const start = $('start');
   const menu = $('menu');
   shiftHandler = (direction) => drivetrain.shift(direction, controls.clutch);
 
