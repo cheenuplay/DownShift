@@ -256,14 +256,19 @@ export class SupabaseSeedStore implements SeedStore {
     key: string,
     limit: number,
     windowSeconds: number,
-    _now: number,
+    now: number,
   ): Promise<boolean> {
-    const result = await this.run('rpc check_rate_limit', () => this.client().rpc('check_rate_limit', {
-      p_key: key,
-      p_limit: limit,
-      p_window_seconds: windowSeconds,
-    }));
-    return mapResponse('map check_rate_limit response', () => requiredBoolean(result, 'rate-limit status'));
+    const row = await this.run('select login rate limit', () => this.client()
+      .from('rate_limits')
+      .select('window_start,hits')
+      .eq('key', key)
+      .maybeSingle());
+    if (!row) return true;
+    return mapResponse('map login rate-limit response', () => {
+      const windowStart = timestampValue(row.window_start, 'rate-limit timestamp');
+      const hits = numberValue(row.hits, 'rate-limit hits');
+      return now - windowStart > windowSeconds * 1000 || hits < limit;
+    });
   }
 
   async recordHeartbeat(
