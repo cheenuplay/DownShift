@@ -43,6 +43,7 @@
         <span>DIST <b id="distance">0.0</b> m</span><span>PASS <b id="passed">0</b></span>
       </div>
       <div id="message" role="status"></div>
+      <button id="pause" class="menu-button pause-button">Pause</button>
       <button id="menu" class="menu-button">Menu</button>
       <p class="key-hints">C camera · M mute</p>
     </aside>
@@ -56,6 +57,45 @@
       <div class="touch-cluster pedal-cluster">
         <button data-control="brake">BRAKE</button><button data-control="throttle" class="gas">GAS</button>
       </div>
+      <button id="touch-pause" data-action="pause" class="touch-pause">Ⅱ</button>
+    </div>
+    <div id="pause-overlay" class="overlay hidden">
+      <section id="pause-menu-panel" class="panel pause-panel">
+        <p class="eyebrow">DRIVE SESSION</p>
+        <h2>Paused</h2>
+        <div class="pause-actions">
+          <button id="resume-game" class="primary">Resume</button>
+          <button id="restart-game" class="secondary">Restart</button>
+          <button id="open-settings" class="secondary">Settings</button>
+          <button id="quit-to-setup" class="secondary">Quit to setup</button>
+        </div>
+        <p class="setup-help">Esc / P to resume or pause</p>
+      </section>
+      <section id="settings-panel" class="panel settings-panel hidden">
+        <p class="eyebrow">GAME SETTINGS</p>
+        <h2>Settings</h2>
+        <div class="settings-grid audio-settings">
+          <label>Master <output id="master-volume-value">80%</output><input id="master-volume" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
+          <label>Engine <output id="engine-volume-value">75%</output><input id="engine-volume" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
+          <label>Effects <output id="effects-volume-value">70%</output><input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
+          <label>Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
+          <label>Clutch release <output id="pause-clutch-release-value">0.30 s</output><input id="pause-clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
+        </div>
+        <h3>Key bindings <span>Click a field, then press a key</span></h3>
+        <div class="binding-grid">
+          <label>Throttle<input data-bind="throttle" readonly /></label>
+          <label>Brake<input data-bind="brake" readonly /></label>
+          <label>Steer left<input data-bind="steerLeft" readonly /></label>
+          <label>Steer right<input data-bind="steerRight" readonly /></label>
+          <label>Clutch<input data-bind="clutch" readonly /></label>
+          <label>Shift up<input data-bind="shiftUp" readonly /></label>
+          <label>Shift down<input data-bind="shiftDown" readonly /></label>
+          <label>Camera<input data-bind="camera" readonly /></label>
+          <label>Mute<input data-bind="mute" readonly /></label>
+          <label>Pause<input data-bind="pause" readonly /></label>
+        </div>
+        <button id="settings-back" class="secondary">Back</button>
+      </section>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

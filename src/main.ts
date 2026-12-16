@@ -22,25 +22,63 @@ let active = false;
 let started = false;
 let hoodView = false;
 let trafficDensity = 4;
+let lastGear = 0;
 let crashCount = 0;
 let passedCount = 0;
 let cameraShake = 0;
 let lastFrame = performance.now();
 const contacts = new Set<TrafficCar>();
 
+function resetRun(seed: string): void {
+  track.reset(seed);
+  player.reset();
+  traffic.setDensity(trafficDensity, player.progress);
+  crashCount = 0;
+  passedCount = 0;
+  lastGear = 0;
+  contacts.clear();
+}
+
+function pauseGame(): void {
+  if (!active) return;
+  active = false;
+  audio.suspend().catch((error: unknown) => console.error('Unable to pause engine audio:', error));
+}
+
+function resumeGame(): void {
+  if (!started) return;
+  lastFrame = performance.now();
+  active = true;
+  audio.resume().catch((error: unknown) => console.error('Unable to resume engine audio:', error));
+}
+
 initializeUi(drivetrain, {
   start: (seed) => {
-    track.reset(seed);
-    player.reset();
-    traffic.setDensity(trafficDensity, player.progress);
+    resetRun(seed);
     started = true;
     active = true;
     audio.start().catch((error: unknown) => console.error('Unable to start engine audio:', error));
     return track.seed;
   },
-  menu: () => { active = false; },
-  toggleCamera: () => { hoodView = !hoodView; },
+  menu: () => {
+    active = false;
+    started = false;
+    audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
+  },
+  pause: pauseGame,
+  resume: resumeGame,
+  restart: () => {
+    resetRun(track.seed);
+    resumeGame();
+  },
+  quit: () => {
+    active = false;
+    started = false;
+    audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
+  },
+  setCameraMode: (mode) => { hoodView = mode === 'hood'; },
   toggleMute: () => { showMessage(audio.toggleMute() ? 'AUDIO MUTED' : 'AUDIO ON'); },
+  setVolume: (channel, value) => audio.setVolume(channel, value),
   trafficDensity: (value) => {
     trafficDensity = value;
     traffic.setDensity(value, player.progress);
@@ -83,6 +121,7 @@ function checkTrafficCollisions(): void {
     currentContacts.add(car);
     if (contacts.has(car)) continue;
     drivetrain.crash(car.speed);
+    audio.crash();
     crashCount += 1;
     cameraShake = 1.2;
     showMessage('CRASH! Speed reduced');
@@ -106,6 +145,10 @@ function frame(now: number): void {
       brake: input.brake ? 1 : 0,
       clutch,
     });
+    if (drivetrain.gear !== lastGear) {
+      audio.shift();
+      lastGear = drivetrain.gear;
+    }
     traffic.update(dt, player.progress);
     for (const car of traffic.cars) {
       const gapBefore = gapsBefore.get(car);
@@ -114,7 +157,17 @@ function frame(now: number): void {
       }
     }
     checkTrafficCollisions();
-    audio.update(drivetrain.rpm, input.throttle ? 1 : 0, drivetrain.stalled);
+    audio.update({
+      rpm: drivetrain.rpm,
+      throttle: input.throttle ? 1 : 0,
+      speed: drivetrain.speed,
+      stalled: drivetrain.stalled,
+      revLimit: drivetrain.status === 'revlimit',
+      wheelspin: drivetrain.status === 'wheelspin',
+      skidding: Math.abs(input.steer) > 0.8 && drivetrain.speed > 12,
+      braking: input.brake ? 1 : 0,
+      offRoad: false,
+    });
     if (drivetrain.events.length > 0) {
       showMessage(drivetrain.events.join(' · '));
       drivetrain.events.length = 0;
@@ -126,13 +179,5 @@ function frame(now: number): void {
   world.renderer.render(world.scene, world.camera);
   requestAnimationFrame(frame);
 }
-
-window.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    active = false;
-  } else if (started) {
-    active = true;
-  }
-});
 
 requestAnimationFrame(frame);

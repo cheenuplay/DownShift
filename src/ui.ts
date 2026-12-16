@@ -1,7 +1,13 @@
 import { type CarStats, Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
 
-export const KEY_BINDINGS = {
+type BindingAction =
+  | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'clutch'
+  | 'shiftUp' | 'shiftDown' | 'camera' | 'mute' | 'pause';
+type CameraMode = 'chase' | 'hood';
+type VolumeChannel = 'master' | 'engine' | 'effects';
+
+const DEFAULT_KEY_BINDINGS: Record<BindingAction, string[]> = {
   throttle: ['w', 'ArrowUp'],
   brake: ['s', 'ArrowDown'],
   steerLeft: ['a', 'ArrowLeft'],
@@ -11,7 +17,53 @@ export const KEY_BINDINGS = {
   shiftDown: ['q'],
   camera: ['c'],
   mute: ['m'],
-} as const;
+  pause: ['Escape', 'p'],
+};
+
+export const KEY_BINDINGS: Record<BindingAction, string[]> = structuredClone(DEFAULT_KEY_BINDINGS);
+
+function isBindingAction(value: string | undefined): value is BindingAction {
+  return value !== undefined && Object.hasOwn(DEFAULT_KEY_BINDINGS, value);
+}
+
+function normalizeKey(key: string): string {
+  return key.length === 1 ? key.toLowerCase() : key;
+}
+
+function loadBindings(): void {
+  try {
+    const saved = localStorage.getItem('gearUpDownShiftKeys');
+    if (!saved) return;
+    const parsed: unknown = JSON.parse(saved);
+    if (typeof parsed !== 'object' || parsed === null) return;
+    for (const action of Object.keys(DEFAULT_KEY_BINDINGS)) {
+      if (!isBindingAction(action)) continue;
+      const value = (parsed as Record<string, unknown>)[action];
+      if (Array.isArray(value) && value.every((key): key is string => typeof key === 'string')) {
+        KEY_BINDINGS[action] = value.map(normalizeKey);
+      }
+    }
+  } catch (error) {
+    console.error('Unable to load saved key bindings:', error);
+  }
+}
+
+function saveBindings(): void {
+  try {
+    localStorage.setItem('gearUpDownShiftKeys', JSON.stringify(KEY_BINDINGS));
+  } catch (error) {
+    console.error('Unable to save key bindings:', error);
+  }
+}
+
+function displayKey(key: string): string {
+  if (key === ' ') return 'Space';
+  if (key === 'Escape') return 'Esc';
+  if (key.startsWith('Arrow')) return key.slice(5);
+  return key.toUpperCase();
+}
+
+loadBindings();
 
 export interface Controls {
   throttle: boolean;
@@ -24,8 +76,13 @@ export interface Controls {
 export interface UiActions {
   start(seed: string): string;
   menu(): void;
-  toggleCamera(): void;
+  pause(): void;
+  resume(): void;
+  restart(): void;
+  quit(): void;
+  setCameraMode(mode: CameraMode): void;
   toggleMute(): void;
+  setVolume(channel: VolumeChannel, value: number): void;
   trafficDensity(value: number): void;
   clutchAssist(enabled: boolean): void;
 }
@@ -42,9 +99,35 @@ const heldPointers = new Map<number, string>();
 const clutchPedal = new ClutchPedal();
 let shiftHandler: ((direction: 1 | -1) => void) | null = null;
 let messageTimeout: number | undefined;
+let messageDeadline = 0;
+let messageRemaining = 1900;
+let messageTimerPaused = false;
+let inputEnabled = false;
 
 export function getControls(): Controls {
   return controls;
+}
+
+function scheduleMessageTimeout(): void {
+  if (messageTimerPaused) return;
+  messageDeadline = Date.now() + messageRemaining;
+  messageTimeout = window.setTimeout(() => {
+    $('message').classList.remove('visible');
+    messageTimeout = undefined;
+    messageRemaining = 1900;
+  }, messageRemaining);
+}
+
+function pauseMessageTimer(paused: boolean): void {
+  if (paused === messageTimerPaused) return;
+  messageTimerPaused = paused;
+  if (paused && messageTimeout !== undefined) {
+    window.clearTimeout(messageTimeout);
+    messageTimeout = undefined;
+    messageRemaining = Math.max(0, messageDeadline - Date.now());
+  } else if (!paused && $('message').classList.contains('visible')) {
+    scheduleMessageTimeout();
+  }
 }
 
 export function showMessage(message: string): void {
@@ -52,7 +135,8 @@ export function showMessage(message: string): void {
   output.textContent = message;
   output.classList.add('visible');
   if (messageTimeout !== undefined) window.clearTimeout(messageTimeout);
-  messageTimeout = window.setTimeout(() => output.classList.remove('visible'), 1900);
+  messageRemaining = 1900;
+  scheduleMessageTimeout();
 }
 
 export function initializeUi(
@@ -62,7 +146,60 @@ export function initializeUi(
   const setup = $('setup');
   const menu = $('menu');
   const seed = $('road-seed') as HTMLInputElement;
+  const pauseOverlay = $('pause-overlay');
+  const pauseMenuPanel = $('pause-menu-panel');
+  const settingsPanel = $('settings-panel');
+  const cameraMode = $('camera-mode') as HTMLSelectElement;
+  const releaseInputs = [
+    $('clutch-release') as HTMLInputElement,
+    $('pause-clutch-release') as HTMLInputElement,
+  ];
+  const releaseOutputs = [$('clutch-release-value'), $('pause-clutch-release-value')];
   shiftHandler = (direction) => drivetrain.shift(direction, controls.clutch);
+
+  const updateClutchRelease = (value: string): void => {
+    const seconds = Number(value);
+    clutchPedal.releaseTime = seconds;
+    for (let i = 0; i < releaseInputs.length; i += 1) {
+      releaseInputs[i].value = seconds.toString();
+      releaseOutputs[i].textContent = `${seconds.toFixed(2)} s`;
+    }
+  };
+  const clearControls = (): void => {
+    heldKeys.clear();
+    heldPointers.clear();
+    controls.throttle = false;
+    controls.brake = false;
+    controls.steer = 0;
+    controls.clutch = false;
+    clutchPedal.setHeld(false);
+  };
+  const openPause = (): void => {
+    if (!inputEnabled) return;
+    inputEnabled = false;
+    clearControls();
+    pauseMenuPanel.classList.remove('hidden');
+    settingsPanel.classList.add('hidden');
+    pauseOverlay.classList.remove('hidden');
+    pauseMessageTimer(true);
+    actions.pause();
+  };
+  const closePause = (): void => {
+    pauseOverlay.classList.add('hidden');
+    inputEnabled = true;
+    pauseMessageTimer(false);
+    actions.resume();
+  };
+  const quitToSetup = (): void => {
+    pauseOverlay.classList.add('hidden');
+    settingsPanel.classList.add('hidden');
+    setup.classList.remove('hidden');
+    $('hud').classList.remove('active');
+    $('touch-controls').classList.remove('active');
+    inputEnabled = false;
+    pauseMessageTimer(false);
+    actions.quit();
+  };
 
   const statsInput = {
     hp: $('power') as HTMLInputElement,
@@ -113,33 +250,73 @@ export function initializeUi(
     drivetrain.clutchAssist = assist.checked;
     actions.clutchAssist(assist.checked);
   });
-  const clutchRelease = $('clutch-release') as HTMLInputElement;
-  const clutchReleaseValue = $('clutch-release-value');
-  clutchRelease.addEventListener('input', () => {
-    const seconds = Number(clutchRelease.value);
-    clutchReleaseValue.textContent = `${seconds.toFixed(2)} s`;
-    clutchPedal.releaseTime = seconds;
-  });
+  for (const input of releaseInputs) {
+    input.addEventListener('input', () => updateClutchRelease(input.value));
+  }
   $('start').addEventListener('click', () => {
     setup.classList.add('hidden');
     $('hud').classList.add('active');
     $('touch-controls').classList.add('active');
+    inputEnabled = true;
     seed.value = actions.start(seed.value.trim());
   });
   menu.addEventListener('click', () => {
-    controls.throttle = false;
-    controls.brake = false;
-    controls.steer = 0;
-    controls.clutch = false;
-    clutchPedal.setHeld(false);
+    clearControls();
     setup.classList.remove('hidden');
     $('hud').classList.remove('active');
     $('touch-controls').classList.remove('active');
+    inputEnabled = false;
     actions.menu();
+  });
+  $('pause').addEventListener('click', openPause);
+  $('touch-pause').addEventListener('click', openPause);
+  $('resume-game').addEventListener('click', closePause);
+  $('restart-game').addEventListener('click', () => {
+    pauseOverlay.classList.add('hidden');
+    inputEnabled = true;
+    clearControls();
+    pauseMessageTimer(false);
+    actions.restart();
+  });
+  $('open-settings').addEventListener('click', () => {
+    pauseMenuPanel.classList.add('hidden');
+    settingsPanel.classList.remove('hidden');
+  });
+  $('settings-back').addEventListener('click', () => {
+    settingsPanel.classList.add('hidden');
+    pauseMenuPanel.classList.remove('hidden');
+  });
+  $('quit-to-setup').addEventListener('click', quitToSetup);
+  cameraMode.addEventListener('change', () => {
+    actions.setCameraMode(cameraMode.value === 'hood' ? 'hood' : 'chase');
+  });
+  for (const channel of ['master', 'engine', 'effects'] as const) {
+    const slider = $(`${channel}-volume`) as HTMLInputElement;
+    const output = $(`${channel}-volume-value`);
+    slider.addEventListener('input', () => {
+      const value = Number(slider.value);
+      output.textContent = `${Math.round(value * 100)}%`;
+      actions.setVolume(channel, value);
+    });
+  }
+  document.querySelectorAll<HTMLInputElement>('[data-bind]').forEach((input) => {
+    const action = input.dataset.bind;
+    if (!isBindingAction(action)) return;
+    input.value = KEY_BINDINGS[action].map(displayKey).join(' / ');
+    input.addEventListener('focus', () => { input.value = 'Press a key'; });
+    input.addEventListener('keydown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const key = normalizeKey(event.key);
+      KEY_BINDINGS[action] = [key];
+      input.value = displayKey(key);
+      saveBindings();
+      input.blur();
+    });
   });
 
   const pressed = (action: string): boolean => {
-    if (action === 'shiftUp' || action === 'shiftDown' || action === 'camera' || action === 'mute') return false;
+    if (action === 'shiftUp' || action === 'shiftDown' || action === 'camera' || action === 'mute' || action === 'pause') return false;
     return heldKeys.has(action) || [...heldPointers.values()].includes(action);
   };
   const updateControls = (): void => {
@@ -149,36 +326,46 @@ export function initializeUi(
     controls.clutch = pressed('clutch');
     clutchPedal.setHeld(controls.clutch);
   };
-  const actionForKey = (key: string): string | undefined => {
+  const actionForKey = (key: string): BindingAction | undefined => {
     for (const [action, keys] of Object.entries(KEY_BINDINGS)) {
-      if ((keys as readonly string[]).includes(key)) return action;
+      if (keys.includes(key) && isBindingAction(action)) return action;
     }
     return undefined;
   };
 
   window.addEventListener('keydown', (event) => {
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const key = normalizeKey(event.key);
     const action = actionForKey(key);
     if (!action) return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(key)) event.preventDefault();
+    if (action === 'pause') {
+      if (inputEnabled && !event.repeat) openPause();
+      return;
+    }
+    if (!inputEnabled) return;
     if (event.repeat && ['shiftUp', 'shiftDown', 'camera', 'mute'].includes(action)) return;
     heldKeys.add(action);
     updateControls();
     if (action === 'shiftUp') shiftHandler?.(1);
     if (action === 'shiftDown') shiftHandler?.(-1);
-    if (action === 'camera') actions.toggleCamera();
+    if (action === 'camera') {
+      cameraMode.value = cameraMode.value === 'hood' ? 'chase' : 'hood';
+      actions.setCameraMode(cameraMode.value === 'hood' ? 'hood' : 'chase');
+    }
     if (action === 'mute') actions.toggleMute();
   });
   window.addEventListener('keyup', (event) => {
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const key = normalizeKey(event.key);
     const action = actionForKey(key);
     if (action) heldKeys.delete(action);
     updateControls();
   });
   window.addEventListener('blur', () => {
-    heldKeys.clear();
-    heldPointers.clear();
-    updateControls();
+    clearControls();
+    openPause();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) openPause();
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-control], [data-action]').forEach((button) => {
@@ -187,6 +374,11 @@ export function initializeUi(
     button.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
+      if (action === 'pause') {
+        openPause();
+        return;
+      }
+      if (!inputEnabled) return;
       if (control) {
         heldPointers.set(event.pointerId, control);
         updateControls();
