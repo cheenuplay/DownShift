@@ -1,6 +1,6 @@
 # GEAR Up: DownShift
 
-A lightweight, open-source 3D driving game about learning the rhythm of a manual gearbox. Drive a four-lane loop, manage the clutch and revs, and weave through AI traffic.
+A lightweight, open-source 3D driving game about learning the rhythm of a manual gearbox. Drive an endless, seeded four-lane road, manage the clutch and revs, and weave through AI traffic.
 
 ## Run locally
 
@@ -27,12 +27,13 @@ npm test
 | Shift up/down | E / Q | E / Q |
 | Hood/chase camera | C | — |
 | Mute | M | — |
+| Pause / resume | Escape / P | Pause button |
 
-Shifting starts in neutral. Hold the clutch to shift when clutch assist is disabled. Menu returns to the setup screen; settings and traffic density can be changed there.
+Shifting starts in neutral. Hold the clutch to shift when clutch assist is disabled. The pause menu has restart, settings, and quit-to-setup actions. Settings include audio levels, camera mode, clutch release timing, and remappable keyboard bindings. Touch controls support simultaneous steering, pedals, clutch, and shifting.
 
 ## Drivetrain
 
-The independent drivetrain model simulates engine RPM, six gear ratios, clutch slip, torque by RPM, tire traction, drag, engine braking, stalling, limiter cut, and damaging over-revs. The HUD shows speed, gear, RPM, shift light, clutch, distance, crashes, and cars passed. Engine audio is synthesized with WebAudio after the first Start click.
+The independent drivetrain model simulates engine RPM, six gear ratios, clutch slip, torque by RPM, tire traction, drag, engine braking, stalling, limiter cut, and damaging over-revs. The player uses speed-dependent bicycle steering with grip-limited understeer and reduced grip off-road. The HUD shows speed, gear, RPM, shift light, clutch, distance, crashes, and cars passed. Layered engine and road audio is synthesized with WebAudio after the first Start click.
 
 ## Tuning
 

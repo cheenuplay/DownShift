@@ -11,6 +11,7 @@ export interface TrafficCar {
   speed: number;
   targetSpeed: number;
   length: number;
+  width: number;
 }
 
 export class TrafficManager {
@@ -78,6 +79,7 @@ export class TrafficManager {
         speed: targetSpeed,
         targetSpeed,
         length: truck ? 6.8 : 4.25,
+        width: truck ? 2 : 1.82,
       };
       this.cars.push(car);
       this.scene.add(mesh);

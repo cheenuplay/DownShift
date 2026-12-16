@@ -69,7 +69,7 @@ export class Drivetrain {
     this.speed = Math.min(this.speed, otherSpeed) * 0.6;
   }
 
-  update(dt: number, input: DriveInput, grade = 0): void {
+  update(dt: number, input: DriveInput, grade = 0, surfaceGrip = 1, rollingMultiplier = 1): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     dt = Math.min(dt, 0.1);
     const s = this.stats;
@@ -151,13 +151,15 @@ export class Drivetrain {
     }
 
     let force = (clutchTorque * ratio * 0.9) / WHEEL_RADIUS;
-    const tractionLimit = s.grip * s.massKg * GRAVITY * 0.55;
+    const tractionLimit = s.grip * Math.max(0, surfaceGrip) * s.massKg * GRAVITY * 0.55;
     if (Math.abs(force) > tractionLimit) {
       force = Math.sign(force) * tractionLimit;
       this.status = 'wheelspin';
     }
     const drag = 0.5 * 1.2 * 0.65 * this.speed * this.speed;
-    const rolling = this.speed > 0.05 ? 0.015 * s.massKg * GRAVITY : 0;
+    const rolling = this.speed > 0.05
+      ? 0.015 * s.massKg * GRAVITY * Math.max(0.1, rollingMultiplier)
+      : 0;
     const braking = this.speed > 0 ? brk * s.grip * s.massKg * GRAVITY * 0.85 : 0;
     const gradeForce = s.massKg * GRAVITY * Math.sin(Number.isFinite(grade) ? grade : 0);
     this.speed = Math.max(0, this.speed + ((force - drag - rolling - braking - gradeForce) / s.massKg) * dt);
