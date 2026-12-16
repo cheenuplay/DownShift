@@ -39,8 +39,8 @@ describe('Drivetrain', () => {
     const car = new Drivetrain(stats);
     car.gear = 6;
     car.speed = 150 / 3.6;
-    expect(car.shift(-1, true)).toBe(true);
-    for (let gear = 5; gear >= 1; gear -= 1) car.shift(-1, true);
+    for (let gear = 6; gear > 1; gear -= 1) expect(car.shift(-1, true)).toBe(true);
+    expect(car.gear).toBe(1);
     for (let i = 0; i < 24; i += 1) car.update(1 / 60, { throttle: 0, brake: 0, clutch: false });
     expect(car.stalled).toBe(true);
     expect(car.events).toContain('Engine blown by over-rev!');
