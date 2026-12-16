@@ -20,7 +20,7 @@ export interface Controls {
 }
 
 export interface UiActions {
-  start(): void;
+  start(seed: string): string;
   menu(): void;
   toggleCamera(): void;
   toggleMute(): void;
@@ -58,6 +58,7 @@ export function initializeUi(
 ): void {
   const setup = $('setup');
   const menu = $('menu');
+  const seed = $('road-seed') as HTMLInputElement;
   shiftHandler = (direction) => drivetrain.shift(direction, controls.clutch);
 
   const statsInput = {
@@ -113,7 +114,7 @@ export function initializeUi(
     setup.classList.add('hidden');
     $('hud').classList.add('active');
     $('touch-controls').classList.add('active');
-    actions.start();
+    seed.value = actions.start(seed.value.trim());
   });
   menu.addEventListener('click', () => {
     controls.throttle = false;

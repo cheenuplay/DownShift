@@ -40,6 +40,9 @@ body { touch-action: none; user-select: none; }
 h1 { margin: 8px 0 12px; font-size: clamp(46px, 9vw, 76px); line-height: .8; font-weight: 900; letter-spacing: -.035em; }
 h1 span { color: var(--lime); }
 .intro { color: #aeb9af; font-size: 18px; margin: 18px 0 26px; }
+.seed-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 0 0 20px; color: #cdd4ca; font-size: 16px; }
+.seed-row span { color: #829087; font: 10px var(--mono); align-self: center; }
+.seed-row input { grid-column: 1 / -1; width: 100%; padding: 9px 10px; color: #eef0e9; background: #202a25; border: 1px solid rgba(220,232,205,.2); font: 12px var(--mono); }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 22px; }
 .settings-grid label { display: grid; grid-template-columns: 1fr auto; gap: 8px; color: #cdd4ca; font-size: 16px; }
 .settings-grid output { color: var(--lime); font: 12px var(--mono); }
@@ -97,6 +100,17 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   .settings-grid { gap: 13px 15px; }
   .panel { padding: 25px 20px; }
   #message { top: 116px; }
+}
+
+@media (max-height: 720px) {
+  .panel { padding: 22px 26px; }
+  h1 { font-size: clamp(42px, 6vw, 56px); }
+  .intro { margin: 10px 0 14px; }
+  .seed-row { margin-bottom: 10px; }
+  .settings-grid { gap: 8px 16px; }
+  .settings-grid label { gap: 5px; }
+  .check-row { margin: 12px 0; }
+  .setup-help { margin-top: 11px; }
 }
 
 @media (hover: none) and (pointer: coarse) {

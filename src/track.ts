@@ -1,20 +1,30 @@
 import * as THREE from 'three';
+import { ProceduralRoad, type Biome, type RoadSample } from './road';
 
 export const LANE_WIDTH = 3.6;
 export const LANE_OFFSETS = [-1.5, -0.5, 0.5, 1.5].map((lane) => lane * LANE_WIDTH);
-const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
-const SEGMENTS = 900;
+export const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
+const CHUNK_LENGTH = 50;
+const ROAD_BEHIND = 100;
+const ROAD_AHEAD = 500;
 
-class OvalPath extends THREE.Curve<THREE.Vector3> {
-  constructor() {
-    super();
-  }
+const BIOME_COLORS: Record<Biome, { ground: number; foliage: number; hill: number; fog: number }> = {
+  green: { ground: 0x708264, foliage: 0x42634a, hill: 0x647b71, fog: 0xc9d9d4 },
+  desert: { ground: 0xb69b69, foliage: 0x8e8952, hill: 0xa1845d, fog: 0xdcc9a5 },
+  autumn: { ground: 0x806c4f, foliage: 0xb15b35, hill: 0x80634c, fog: 0xdac0a0 },
+  snow: { ground: 0xc1c9c7, foliage: 0x647c7b, hill: 0xaebcbd, fog: 0xdbe7ed },
+};
 
-  getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
-    const angle = t * Math.PI * 2;
-    return target.set(112 * Math.cos(angle), 0, 84 * Math.sin(angle));
-  }
-}
+const ROAD_MATERIAL = new THREE.MeshStandardMaterial({
+  color: 0x343b3c,
+  roughness: 0.95,
+  side: THREE.DoubleSide,
+});
+const MARKING_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xd7d5bb, side: THREE.DoubleSide });
+const EDGE_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xe7d8ac, side: THREE.DoubleSide });
+const TREE_TRUNK_GEOMETRY = new THREE.CylinderGeometry(0.25, 0.4, 2.8, 5);
+const TREE_CROWN_GEOMETRY = new THREE.ConeGeometry(2.1, 5.2, 6);
+const HILL_GEOMETRY = new THREE.ConeGeometry(20, 32, 5);
 
 function appendQuad(
   positions: number[],
@@ -27,108 +37,270 @@ function appendQuad(
   positions.push(b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
 }
 
+function geometryFromPositions(positions: number[]): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function offsetPoint(sample: RoadSample, lateral: number): THREE.Vector3 {
+  return new THREE.Vector3(
+    sample.x + Math.cos(sample.heading) * lateral,
+    sample.y,
+    sample.z - Math.sin(sample.heading) * lateral,
+  );
+}
+
 export class LoopTrack {
-  private readonly path = new OvalPath();
-  readonly length = this.path.getLength();
+  readonly road: ProceduralRoad;
+  readonly length = Number.POSITIVE_INFINITY;
+  readonly chunks = new THREE.Group();
+  private readonly chunkGroups = new Map<number, THREE.Group>();
+  private origin = new THREE.Vector3();
+  private originDistance = 0;
 
-  constructor(private readonly scene: THREE.Scene) {
-    this.buildRoad();
+  constructor(private readonly scene: THREE.Scene, seed = '0') {
+    this.road = new ProceduralRoad(seed);
+    this.scene.add(this.chunks);
+    this.reset(seed);
   }
 
-  point(progress: number, lateral = 0): THREE.Vector3 {
-    const p = this.wrap(progress);
-    const center = this.path.getPointAt(p);
-    const tangent = this.path.getTangentAt(p);
-    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x);
-    return center.addScaledVector(normal, lateral);
+  get seed(): string {
+    return this.road.seedText;
   }
 
-  tangent(progress: number): THREE.Vector3 {
-    return this.path.getTangentAt(this.wrap(progress)).normalize();
+  reset(seed: string): void {
+    for (const chunk of this.chunkGroups.values()) {
+      this.chunks.remove(chunk);
+      this.disposeChunk(chunk);
+    }
+    this.chunkGroups.clear();
+    this.road.reset(seed);
+    const start = this.road.sampleAt(0);
+    this.origin.set(start.x, start.y, start.z);
+    this.originDistance = 0;
+    this.updateWindow(0);
   }
 
-  advance(progress: number, meters: number): number {
-    return this.wrap(progress + meters / this.length);
+  point(distance: number, lateral = 0): THREE.Vector3 {
+    const sample = this.road.sampleAt(distance);
+    return offsetPoint(sample, lateral).sub(this.origin);
   }
 
-  wrap(progress: number): number {
-    return ((progress % 1) + 1) % 1;
+  absolutePoint(distance: number, lateral = 0): THREE.Vector3 {
+    return offsetPoint(this.road.sampleAt(distance), lateral);
+  }
+
+  tangent(distance: number): THREE.Vector3 {
+    const sample = this.road.sampleAt(distance);
+    return new THREE.Vector3(Math.sin(sample.heading), Math.sin(sample.grade), Math.cos(sample.heading)).normalize();
+  }
+
+  advance(distance: number, meters: number): number {
+    return distance + meters;
+  }
+
+  wrap(distance: number): number {
+    return distance;
   }
 
   forwardGap(from: number, to: number): number {
-    return this.wrap(to - from) * this.length;
+    return to - from;
   }
 
   signedGap(from: number, to: number): number {
-    let gap = this.wrap(to - from) * this.length;
-    if (gap > this.length / 2) gap -= this.length;
-    return gap;
+    return to - from;
   }
 
-  private buildRoad(): void {
-    const roadVertices: number[] = [];
-    for (let i = 0; i < SEGMENTS; i += 1) {
-      const t0 = i / SEGMENTS;
-      const t1 = (i + 1) / SEGMENTS;
-      const p0 = this.point(t0);
-      const p1 = this.point(t1);
-      const tng0 = this.tangent(t0);
-      const tng1 = this.tangent(t1);
-      const n0 = new THREE.Vector3(-tng0.z, 0, tng0.x);
-      const n1 = new THREE.Vector3(-tng1.z, 0, tng1.x);
-      const left0 = p0.clone().addScaledVector(n0, ROAD_HALF_WIDTH);
-      const right0 = p0.clone().addScaledVector(n0, -ROAD_HALF_WIDTH);
-      const left1 = p1.clone().addScaledVector(n1, ROAD_HALF_WIDTH);
-      const right1 = p1.clone().addScaledVector(n1, -ROAD_HALF_WIDTH);
-      appendQuad(roadVertices, left0, left1, right1, right0);
+  nearestPoint(x: number, z: number, hintDistance: number, searchMeters = 250) {
+    return this.road.nearestPoint(
+      x + this.origin.x,
+      z + this.origin.z,
+      hintDistance,
+      searchMeters,
+    );
+  }
+
+  biomeAt(distance: number): Biome {
+    return this.road.sampleAt(distance).biome;
+  }
+
+  updateWindow(playerDistance: number): THREE.Vector3 {
+    this.road.generateTo(playerDistance + ROAD_AHEAD + CHUNK_LENGTH);
+    const playerSample = this.road.sampleAt(playerDistance);
+    let shift = new THREE.Vector3();
+    if (playerDistance - this.originDistance >= 5000) {
+      shift.set(
+        playerSample.x - this.origin.x,
+        playerSample.y - this.origin.y,
+        playerSample.z - this.origin.z,
+      );
+      this.origin.copy(playerSample);
+      this.originDistance = playerDistance;
+      for (const chunk of this.chunkGroups.values()) chunk.position.sub(shift);
     }
 
-    const roadGeometry = new THREE.BufferGeometry();
-    roadGeometry.setAttribute('position', new THREE.Float32BufferAttribute(roadVertices, 3));
-    roadGeometry.computeVertexNormals();
-    const road = new THREE.Mesh(
-      roadGeometry,
-      new THREE.MeshStandardMaterial({ color: 0x343b3c, roughness: 0.95, side: THREE.DoubleSide }),
+    const firstChunk = Math.floor((playerDistance - ROAD_BEHIND) / CHUNK_LENGTH);
+    const lastChunk = Math.floor((playerDistance + ROAD_AHEAD) / CHUNK_LENGTH);
+    for (const [chunkId, chunk] of this.chunkGroups) {
+      if (chunkId < firstChunk || chunkId > lastChunk) {
+        this.chunks.remove(chunk);
+        this.disposeChunk(chunk);
+        this.chunkGroups.delete(chunkId);
+      }
+    }
+    for (let chunkId = firstChunk; chunkId <= lastChunk; chunkId += 1) {
+      if (this.chunkGroups.has(chunkId)) continue;
+      const chunk = this.createChunk(chunkId);
+      this.chunkGroups.set(chunkId, chunk);
+      this.chunks.add(chunk);
+    }
+    const fog = this.scene.fog;
+    if (fog instanceof THREE.Fog) fog.color.setHex(BIOME_COLORS[playerSample.biome].fog);
+    return shift;
+  }
+
+  private createChunk(chunkId: number): THREE.Group {
+    const start = chunkId * CHUNK_LENGTH;
+    const end = start + CHUNK_LENGTH;
+    const middle = this.road.sampleAt(start + CHUNK_LENGTH / 2);
+    const group = new THREE.Group();
+    group.position.set(
+      middle.x - this.origin.x,
+      middle.y - this.origin.y,
+      middle.z - this.origin.z,
     );
+    const biomeColors = BIOME_COLORS[middle.biome];
+
+    const terrainPositions: number[] = [];
+    const roadPositions: number[] = [];
+    const edgePositions: number[] = [];
+    const markingPositions: number[] = [];
+    for (let distance = start; distance < end; distance += 2) {
+      const a = this.road.sampleAt(distance);
+      const b = this.road.sampleAt(Math.min(end, distance + 2));
+      const localA = (offset: number): THREE.Vector3 => offsetPoint(a, offset).sub(middle);
+      const localB = (offset: number): THREE.Vector3 => offsetPoint(b, offset).sub(middle);
+      appendQuad(terrainPositions, localA(-90), localB(-90), localB(90), localA(90));
+      appendQuad(roadPositions, localA(-ROAD_HALF_WIDTH), localB(-ROAD_HALF_WIDTH), localB(ROAD_HALF_WIDTH), localA(ROAD_HALF_WIDTH));
+
+      for (const edge of [-ROAD_HALF_WIDTH + 0.22, ROAD_HALF_WIDTH - 0.22]) {
+        const innerA = localA(edge - Math.sign(edge) * 0.12);
+        const innerB = localB(edge - Math.sign(edge) * 0.12);
+        const outerA = localA(edge + Math.sign(edge) * 0.12);
+        const outerB = localB(edge + Math.sign(edge) * 0.12);
+        appendQuad(edgePositions, innerA, innerB, outerB, outerA);
+      }
+
+      if (Math.floor(distance / 8) % 2 === 0) {
+        for (const line of [-LANE_WIDTH, 0, LANE_WIDTH]) {
+          appendQuad(
+            markingPositions,
+            localA(line - 0.05),
+            localB(line - 0.05),
+            localB(line + 0.05),
+            localA(line + 0.05),
+          );
+        }
+      }
+    }
+
+    const terrain = new THREE.Mesh(
+      geometryFromPositions(terrainPositions),
+      new THREE.MeshStandardMaterial({ color: biomeColors.ground, roughness: 1, side: THREE.DoubleSide }),
+    );
+    terrain.position.y = -0.2;
+    terrain.receiveShadow = true;
+    group.add(terrain);
+    const road = new THREE.Mesh(geometryFromPositions(roadPositions), ROAD_MATERIAL);
     road.receiveShadow = true;
-    this.scene.add(road);
+    group.add(road);
+    group.add(new THREE.Mesh(geometryFromPositions(markingPositions), MARKING_MATERIAL));
+    group.add(new THREE.Mesh(geometryFromPositions(edgePositions), EDGE_MATERIAL));
 
-    const markingVertices: number[] = [];
-    const dashCount = 250;
-    for (let i = 0; i < dashCount; i += 1) {
-      const progress = (i + 0.18) / dashCount;
-      for (const offset of [-LANE_WIDTH, 0, LANE_WIDTH]) {
-        const dashLength = 1.15;
-        const a = this.point(progress, offset);
-        const b = this.point(this.advance(progress, dashLength), offset);
-        const normal = new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(0.055);
-        appendQuad(markingVertices, a.clone().add(normal), b.clone().add(normal), b.clone().sub(normal), a.clone().sub(normal));
-      }
-    }
-    const markings = new THREE.BufferGeometry();
-    markings.setAttribute('position', new THREE.Float32BufferAttribute(markingVertices, 3));
-    markings.computeVertexNormals();
-    const lines = new THREE.Mesh(
-      markings,
-      new THREE.MeshBasicMaterial({ color: 0xd7d5bb, side: THREE.DoubleSide }),
+    this.addChunkScenery(group, chunkId, start, middle, biomeColors);
+    return group;
+  }
+
+  private addChunkScenery(
+    group: THREE.Group,
+    chunkId: number,
+    start: number,
+    middle: RoadSample,
+    colors: { foliage: number; hill: number },
+  ): void {
+    const treeCount = 12;
+    const trunks = new THREE.InstancedMesh(
+      TREE_TRUNK_GEOMETRY,
+      new THREE.MeshStandardMaterial({ color: 0x5c4832 }),
+      treeCount,
     );
-    lines.position.y = 0.025;
-    this.scene.add(lines);
-
-    const edgeVertices: number[] = [];
-    for (let i = 0; i < SEGMENTS; i += 1) {
-      const t0 = i / SEGMENTS;
-      const t1 = (i + 1) / SEGMENTS;
-      for (const edge of [-ROAD_HALF_WIDTH + 0.25, ROAD_HALF_WIDTH - 0.25]) {
-        const a = this.point(t0, edge);
-        const b = this.point(t1, edge);
-        const normal = new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(0.12);
-        appendQuad(edgeVertices, a.clone().add(normal), b.clone().add(normal), b.clone().sub(normal), a.clone().sub(normal));
-      }
+    const crowns = new THREE.InstancedMesh(
+      TREE_CROWN_GEOMETRY,
+      new THREE.MeshStandardMaterial({ color: colors.foliage, flatShading: true }),
+      treeCount,
+    );
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    for (let i = 0; i < treeCount; i += 1) {
+      const distance = start + this.road.randomAt(start + i * 3.9, chunkId * 67 + i) * CHUNK_LENGTH;
+      const side = i % 2 === 0 ? -1 : 1;
+      const lateral = side * (ROAD_HALF_WIDTH + 5 + this.road.randomAt(distance, i + 13) * 20);
+      const sample = this.road.sampleAt(distance);
+      const tree = offsetPoint(sample, lateral).sub(middle);
+      const height = 0.75 + this.road.randomAt(distance, i + 29) * 0.6;
+      position.set(tree.x, tree.y + 1.4, tree.z);
+      scale.set(1, height, 1);
+      matrix.compose(position, rotation, scale);
+      trunks.setMatrixAt(i, matrix);
+      position.y = tree.y + 4.2 * height;
+      scale.set(height, height, height);
+      matrix.compose(position, rotation, scale);
+      crowns.setMatrixAt(i, matrix);
     }
-    const edgeGeometry = new THREE.BufferGeometry();
-    edgeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edgeVertices, 3));
-    edgeGeometry.computeVertexNormals();
-    this.scene.add(new THREE.Mesh(edgeGeometry, new THREE.MeshBasicMaterial({ color: 0xe7d8ac, side: THREE.DoubleSide })));
+    trunks.castShadow = true;
+    crowns.castShadow = true;
+    group.add(trunks, crowns);
+
+    for (const side of [-1, 1]) {
+      const hillSample = this.road.sampleAt(start + CHUNK_LENGTH * (side < 0 ? 0.25 : 0.75));
+      const hillPoint = offsetPoint(hillSample, side * 115).sub(middle);
+      const hill = new THREE.Mesh(
+        HILL_GEOMETRY,
+        new THREE.MeshStandardMaterial({ color: colors.hill, flatShading: true, roughness: 1 }),
+      );
+      hill.position.set(hillPoint.x, hillPoint.y + 12, hillPoint.z);
+      hill.rotation.y = this.road.randomAt(start, chunkId + side) * Math.PI;
+      group.add(hill);
+    }
+  }
+
+  private disposeChunk(chunk: THREE.Group): void {
+    chunk.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      if (
+        object.geometry !== TREE_TRUNK_GEOMETRY &&
+        object.geometry !== TREE_CROWN_GEOMETRY &&
+        object.geometry !== HILL_GEOMETRY
+      ) {
+        object.geometry.dispose();
+      }
+      if (Array.isArray(object.material)) {
+        for (const material of object.material) {
+          if (material !== ROAD_MATERIAL && material !== MARKING_MATERIAL && material !== EDGE_MATERIAL) {
+            material.dispose();
+          }
+        }
+      } else if (
+        object.material !== ROAD_MATERIAL &&
+        object.material !== MARKING_MATERIAL &&
+        object.material !== EDGE_MATERIAL
+      ) {
+        object.material.dispose();
+      }
+    });
   }
 }

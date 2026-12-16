@@ -21,6 +21,7 @@ const audio = new EngineAudio();
 let active = false;
 let started = false;
 let hoodView = false;
+let trafficDensity = 4;
 let crashCount = 0;
 let passedCount = 0;
 let cameraShake = 0;
@@ -28,18 +29,25 @@ let lastFrame = performance.now();
 const contacts = new Set<TrafficCar>();
 
 initializeUi(drivetrain, {
-  start: () => {
+  start: (seed) => {
+    track.reset(seed);
+    player.reset();
+    traffic.setDensity(trafficDensity, player.progress);
     started = true;
     active = true;
     audio.start().catch((error: unknown) => console.error('Unable to start engine audio:', error));
+    return track.seed;
   },
   menu: () => { active = false; },
   toggleCamera: () => { hoodView = !hoodView; },
   toggleMute: () => { showMessage(audio.toggleMute() ? 'AUDIO MUTED' : 'AUDIO ON'); },
-  trafficDensity: (value) => traffic.setDensity(value),
+  trafficDensity: (value) => {
+    trafficDensity = value;
+    traffic.setDensity(value, player.progress);
+  },
   clutchAssist: (enabled) => { drivetrain.clutchAssist = enabled; },
 });
-traffic.setDensity(4);
+traffic.setDensity(trafficDensity);
 
 function updateCamera(dt: number): void {
   const tangent = track.tangent(player.progress);
@@ -69,7 +77,7 @@ function updateCamera(dt: number): void {
 function checkTrafficCollisions(): void {
   const currentContacts = new Set<TrafficCar>();
   for (const car of traffic.cars) {
-    const longitudinalGap = Math.abs(track.signedGap(player.progress, car.progress));
+    const longitudinalGap = Math.abs(track.signedGap(player.progress, car.distance));
     const lateralGap = Math.abs(player.lateral - LANE_OFFSETS[car.lane]);
     if (longitudinalGap > 4.2 + car.length / 2 || lateralGap > 2.05) continue;
     currentContacts.add(car);
@@ -88,17 +96,19 @@ function frame(now: number): void {
   lastFrame = now;
   const input = getControls();
   if (active) {
+    const originShift = track.updateWindow(player.progress);
+    world.camera.position.sub(originShift);
     const gapsBefore = new Map<TrafficCar, number>();
-    for (const car of traffic.cars) gapsBefore.set(car, track.signedGap(player.progress, car.progress));
+    for (const car of traffic.cars) gapsBefore.set(car, track.signedGap(player.progress, car.distance));
     player.update(dt, input.steer, {
       throttle: input.throttle ? 1 : 0,
       brake: input.brake ? 1 : 0,
       clutch: input.clutch,
     });
-    traffic.update(dt);
+    traffic.update(dt, player.progress);
     for (const car of traffic.cars) {
       const gapBefore = gapsBefore.get(car);
-      if (gapBefore !== undefined && gapBefore > 0 && track.signedGap(player.progress, car.progress) <= 0) {
+      if (gapBefore !== undefined && gapBefore > 0 && track.signedGap(player.progress, car.distance) <= 0) {
         passedCount += 1;
       }
     }
