@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 
+export const VEHICLE_RIDE_HEIGHT = 0.35;
+
 export function createVehicleModel(color: number, truck = false): THREE.Group {
   const vehicle = new THREE.Group();
+  const model = new THREE.Group();
   const length = truck ? 6.8 : 4.25;
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(truck ? 2 : 1.82, truck ? 1.1 : 0.72, length),
@@ -9,7 +12,7 @@ export function createVehicleModel(color: number, truck = false): THREE.Group {
   );
   body.position.y = truck ? 0.78 : 0.55;
   body.castShadow = true;
-  vehicle.add(body);
+  model.add(body);
 
   if (truck) {
     const cabin = new THREE.Mesh(
@@ -18,7 +21,7 @@ export function createVehicleModel(color: number, truck = false): THREE.Group {
     );
     cabin.position.set(0, 1.6, 1.45);
     cabin.castShadow = true;
-    vehicle.add(cabin);
+    model.add(cabin);
   } else {
     const cabin = new THREE.Mesh(
       new THREE.BoxGeometry(1.45, 0.72, 2.15),
@@ -26,7 +29,7 @@ export function createVehicleModel(color: number, truck = false): THREE.Group {
     );
     cabin.position.set(0, 1.19, -0.05);
     cabin.castShadow = true;
-    vehicle.add(cabin);
+    model.add(cabin);
   }
 
   const wheelGeometry = new THREE.CylinderGeometry(0.34, 0.34, 0.22, 8);
@@ -37,7 +40,7 @@ export function createVehicleModel(color: number, truck = false): THREE.Group {
       const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
       wheel.rotation.z = Math.PI / 2;
       wheel.position.set(x, 0.35, z);
-      vehicle.add(wheel);
+      model.add(wheel);
     }
   }
 
@@ -45,8 +48,10 @@ export function createVehicleModel(color: number, truck = false): THREE.Group {
   for (const x of [-0.57, 0.57]) {
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 0.08), lampMaterial);
     lamp.position.set(x, 0.7, length / 2 + 0.025);
-    vehicle.add(lamp);
+    model.add(lamp);
   }
+  model.position.y = -VEHICLE_RIDE_HEIGHT;
+  vehicle.add(model);
   return vehicle;
 }
 

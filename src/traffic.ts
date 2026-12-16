@@ -1,17 +1,21 @@
-import type * as THREE from 'three';
-import { createVehicleModel } from './vehicles';
+import * as THREE from 'three';
+import { createVehicleModel, VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { LANE_OFFSETS, LoopTrack } from './track';
 
 const TRAFFIC_COLORS = [0x4c8794, 0xa34b3f, 0xc4c5bd, 0x566a4b, 0x625e84];
+const TRAFFIC_SPAWN_AHEAD = 600;
+const MIN_SPAWN_GAP = 24;
 
 export interface TrafficCar {
   mesh: THREE.Group;
   lane: number;
   distance: number;
+  heading: number;
   speed: number;
   targetSpeed: number;
   length: number;
   width: number;
+  height: number;
 }
 
 export class TrafficManager {
@@ -47,8 +51,10 @@ export class TrafficManager {
       this.place(car);
     }
     for (const car of this.cars) {
-      if (car.distance < playerDistance - 110 || car.distance > playerDistance + 600) {
-        car.distance = playerDistance + 350 + this.track.road.randomAt(playerDistance, car.lane + 97) * 130;
+      if (car.distance < playerDistance - 110) {
+        const desired = playerDistance + TRAFFIC_SPAWN_AHEAD
+          + this.track.road.randomAt(playerDistance, car.lane + 97) * 180;
+        car.distance = this.nextSpawnDistance(car.lane, desired, car);
         car.speed = car.targetSpeed;
         this.place(car);
       }
@@ -63,12 +69,8 @@ export class TrafficManager {
       const lane = index % LANE_OFFSETS.length;
       const truck = index % 5 === 3;
       const color = TRAFFIC_COLORS[Math.floor(this.track.road.randomAt(playerDistance, index + 7) * TRAFFIC_COLORS.length)];
-      const sameLane = this.cars.filter((car) => car.lane === lane);
-      const lastDistance = sameLane.reduce(
-        (latest, car) => Math.max(latest, car.distance),
-        playerDistance + 20,
-      );
-      const distance = Math.max(playerDistance + 25 + index * 480 / Math.max(1, targetCount), lastDistance + 24);
+      const desired = playerDistance + TRAFFIC_SPAWN_AHEAD + index * MIN_SPAWN_GAP;
+      const distance = this.nextSpawnDistance(lane, desired);
       const mesh = createVehicleModel(color, truck);
       const laneSpeed = 16 + lane * 2.5;
       const targetSpeed = Math.min(26, laneSpeed + this.track.road.randomAt(distance, index + 31) * 2);
@@ -76,10 +78,12 @@ export class TrafficManager {
         mesh,
         lane,
         distance,
+        heading: 0,
         speed: targetSpeed,
         targetSpeed,
         length: truck ? 6.8 : 4.25,
         width: truck ? 2 : 1.82,
+        height: truck ? 2.3 : 1.55,
       };
       this.cars.push(car);
       this.scene.add(mesh);
@@ -87,10 +91,29 @@ export class TrafficManager {
     }
   }
 
+  private nextSpawnDistance(lane: number, desired: number, excluded?: TrafficCar): number {
+    let candidate = desired;
+    for (let attempt = 0; attempt <= this.cars.length; attempt += 1) {
+      const blocker = this.cars.find((car) =>
+        car !== excluded &&
+        car.lane === lane &&
+        Math.abs(car.distance - candidate) < MIN_SPAWN_GAP,
+      );
+      if (!blocker) return candidate;
+      candidate = blocker.distance + MIN_SPAWN_GAP;
+    }
+    return candidate;
+  }
+
   private place(car: TrafficCar): void {
-    const point = this.track.point(car.distance, LANE_OFFSETS[car.lane]);
-    const tangent = this.track.tangent(car.distance);
-    car.mesh.position.set(point.x, 0, point.z);
-    car.mesh.rotation.y = Math.atan2(tangent.x, tangent.z);
+    const surface = this.track.sample(car.distance, LANE_OFFSETS[car.lane]);
+    car.mesh.position.copy(surface.position).addScaledVector(surface.normal, VEHICLE_RIDE_HEIGHT);
+    car.heading = Math.atan2(-surface.tangent.x, -surface.tangent.z);
+    const orientation = new THREE.Matrix4().makeBasis(
+      surface.normal.clone().cross(surface.tangent).normalize(),
+      surface.normal,
+      surface.tangent,
+    );
+    car.mesh.quaternion.setFromRotationMatrix(orientation);
   }
 }

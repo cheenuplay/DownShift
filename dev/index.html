@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#111916" />
+    <title>GEAR Up — Dev Console</title>
+    <link rel="stylesheet" href="/dev/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">GEAR UP: DOWNSHIFT</p>
+          <h1>Seed console</h1>
+        </div>
+        <button id="logout" class="button secondary hidden" type="button">Log out</button>
+      </header>
+
+      <section id="login-panel" class="panel login-panel">
+        <h2>Private console</h2>
+        <p>Enter the secret phrase to continue.</p>
+        <form id="login-form">
+          <label for="phrase">Secret phrase</label>
+          <input
+            id="phrase"
+            name="phrase"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+          <button class="button primary" type="submit">Enter</button>
+          <p id="login-message" class="message" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="dashboard" class="hidden" aria-live="polite">
+        <div class="metrics primary-metrics">
+          <article class="panel metric"><span>Tracked clients</span><strong id="total-users">0</strong></article>
+          <article class="panel metric"><span>Active clients</span><strong id="active-users">0</strong></article>
+          <article class="panel metric"><span>Inactive clients</span><strong id="inactive-users">0</strong></article>
+          <article class="panel metric"><span>Active bans</span><strong id="active-bans">0</strong></article>
+        </div>
+        <p id="active-note" class="note"></p>
+        <div class="metrics secondary-metrics">
+          <article class="panel metric"><span>Total seeds generated</span><strong id="total-seeds">0</strong></article>
+          <article class="panel metric"><span>Seeds in last 24 hours</span><strong id="seeds-24h">0</strong></article>
+          <article class="panel metric subtle-metric">
+            <span>IPv6-only / unknown</span>
+            <strong id="unknown-ip-seeds">0</strong>
+          </article>
+        </div>
+
+        <section class="panel clients-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">LIVE CLIENTS</p>
+              <h2>Recent heartbeats</h2>
+            </div>
+            <span class="refresh-state">Browser IDs, not verified people</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Client ID</th><th>IPv4</th><th>Last seed</th><th>Status</th><th>Last seen</th><th></th></tr>
+              </thead>
+              <tbody id="heartbeats"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel moderation-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">MODERATION</p>
+              <h2>IPv4 bans</h2>
+            </div>
+            <span class="refresh-state">A ban applies to everyone using that public IP.</span>
+          </div>
+          <form id="ban-form" class="ban-form">
+            <label>IPv4 address
+              <input id="ban-ip" name="ipV4" type="text" inputmode="decimal" placeholder="203.0.113.10" required />
+            </label>
+            <label>Duration
+              <select id="ban-duration" name="duration">
+                <option value="1_week">1 week</option>
+                <option value="permanent">Permanent</option>
+              </select>
+            </label>
+            <label>Reason (optional)
+              <input id="ban-reason" name="reason" type="text" maxlength="200" />
+            </label>
+            <button class="button danger" type="submit">Ban IPv4</button>
+          </form>
+          <p id="ban-message" class="message" aria-live="polite"></p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>IPv4</th><th>Duration</th><th>Reason</th><th>Banned</th><th>Expires</th><th></th></tr>
+              </thead>
+              <tbody id="bans"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel recent-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ACTIVITY</p>
+              <h2>Recent seeds</h2>
+            </div>
+            <span id="refresh-state" class="refresh-state">Refreshing every 10 seconds</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Seed</th><th>IPv4</th><th>Created</th><th></th><th></th></tr>
+              </thead>
+              <tbody id="recent-seeds"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel rate-limits-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ABUSE CONTROLS</p>
+              <h2>Rate-limit counters</h2>
+            </div>
+            <span class="refresh-state">Persisted counters from the last 24 hours</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Key</th><th>Hits / limit</th><th>Window</th><th>Started</th></tr>
+              </thead>
+              <tbody id="rate-limits"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/dev/main.ts"></script>
+  </body>
+</html>

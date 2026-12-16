@@ -68,6 +68,18 @@ describe('Drivetrain', () => {
     expect(car.events).toContain('Grind! Hold the clutch to shift');
   });
 
+  it('keeps crash speed finite and nonnegative for invalid collision speeds', () => {
+    const car = new Drivetrain(stats);
+    car.speed = 8;
+    car.crash(-2);
+    expect(car.speed).toBe(0);
+
+    car.speed = Number.NaN;
+    car.crash(Number.NaN);
+    expect(Number.isFinite(car.speed)).toBe(true);
+    expect(car.speed).toBeGreaterThanOrEqual(0);
+  });
+
   it('pulls harder after a high-rpm clutch-in launch in second', () => {
     const highRpm = new Drivetrain(stats);
     const lowRpm = new Drivetrain(stats);

@@ -1,5 +1,8 @@
+import * as THREE from 'three';
+
 export const ROAD_SAMPLE_SPACING = 2;
 export const MAX_CURVATURE_RATE = 0.0012;
+export const MAX_ROAD_CURVATURE = 0.018;
 
 export type Biome = 'green' | 'desert' | 'autumn' | 'snow';
 
@@ -19,6 +22,15 @@ export interface NearestRoadPoint {
   lateral: number;
   heading: number;
   distanceFromCenter: number;
+}
+
+export interface RoadSurfaceSample {
+  position: THREE.Vector3;
+  tangent: THREE.Vector3;
+  normal: THREE.Vector3;
+  lateral: THREE.Vector3;
+  pitch: number;
+  roll: number;
 }
 
 const BIOMES: readonly Biome[] = ['green', 'desert', 'autumn', 'snow'];
@@ -113,9 +125,9 @@ export class ProceduralRoad {
       const nextBiome = this.biomeForDistance(nextDistance, current.biome);
       current = {
         distance: nextDistance,
-        x: current.x + Math.sin(middleHeading) * step,
+        x: current.x - Math.sin(middleHeading) * step,
         y: current.y + Math.sin((current.grade + grade) / 2) * step,
-        z: current.z + Math.cos(middleHeading) * step,
+        z: current.z - Math.cos(middleHeading) * step,
         heading,
         curvature,
         grade,
@@ -151,6 +163,22 @@ export class ProceduralRoad {
       grade: a.grade + (b.grade - a.grade) * t,
       biome: t < 0.5 ? a.biome : b.biome,
     };
+  }
+
+  sample(distance: number, lateralOffset = 0): RoadSurfaceSample {
+    const center = this.sampleAt(distance);
+    const pitch = center.grade;
+    const cosPitch = Math.cos(pitch);
+    const tangent = new THREE.Vector3(
+      -Math.sin(center.heading) * cosPitch,
+      Math.sin(pitch),
+      -Math.cos(center.heading) * cosPitch,
+    ).normalize();
+    const lateral = new THREE.Vector3(Math.cos(center.heading), 0, -Math.sin(center.heading));
+    const normal = lateral.clone().cross(tangent).normalize();
+    const position = new THREE.Vector3(center.x, center.y, center.z)
+      .addScaledVector(lateral, lateralOffset);
+    return { position, tangent, normal, lateral, pitch, roll: 0 };
   }
 
   nearestPoint(x: number, z: number, hintDistance: number, searchMeters = 250): NearestRoadPoint {
@@ -225,7 +253,7 @@ export class ProceduralRoad {
           ? 0.005 + this.random() * 0.004
           : roll < 0.96
             ? 0.01 + this.random() * 0.006
-            : 0.016 + this.random() * 0.002;
+            : 0.016 + this.random() * (MAX_ROAD_CURVATURE - 0.016);
     if (magnitude === 0) return 0;
     return (this.random() < 0.5 ? -1 : 1) * magnitude;
   }

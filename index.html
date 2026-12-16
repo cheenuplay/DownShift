@@ -78,9 +78,14 @@
           <label>Master <output id="master-volume-value">80%</output><input id="master-volume" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
           <label>Engine <output id="engine-volume-value">75%</output><input id="engine-volume" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
           <label>Effects <output id="effects-volume-value">70%</output><input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
-          <label>Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
+          <label class="select-setting">Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
+          <label class="select-setting">Engine sound <select id="engine-sound"><option value="realistic">Realistic samples</option><option value="classic">Classic oscillator</option></select></label>
           <label>Clutch release <output id="pause-clutch-release-value">0.30 s</output><input id="pause-clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
+          <label>Steering sensitivity <output id="steering-sensitivity-value">1.0x</output><input id="steering-sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
+          <label>Steering cap <output id="steering-cap-value">90%</output><input id="steering-cap" type="range" min="35" max="90" step="1" value="90" /></label>
         </div>
+        <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" checked /> Limit steering to road curve</label>
+        <label class="check-row settings-check"><input id="invert-steering" type="checkbox" /> Invert steering</label>
         <h3>Key bindings <span>Click a field, then press a key</span></h3>
         <div class="binding-grid">
           <label>Throttle<input data-bind="throttle" readonly /></label>

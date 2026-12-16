@@ -1,4 +1,12 @@
-const ENGINE_CYLINDERS = 4;
+const ENGINE_SAMPLE_SLOTS = [
+  { url: '/audio/engine-loop-0.wav', recordedRpm: 1100 },
+  { url: '/audio/engine-loop-1.wav', recordedRpm: 2300 },
+  { url: '/audio/engine-loop-2.wav', recordedRpm: 3700 },
+  { url: '/audio/engine-loop-3.wav', recordedRpm: 5300 },
+] as const;
+
+export type EngineSoundMode = 'realistic' | 'classic';
+type VolumeChannel = 'master' | 'engine' | 'effects';
 
 export interface EngineAudioFrame {
   rpm: number;
@@ -12,15 +20,10 @@ export interface EngineAudioFrame {
   offRoad: boolean;
 }
 
-type VolumeChannel = 'master' | 'engine' | 'effects';
-
-function makeDistortionCurve() {
-  const curve = new Float32Array(1024);
-  for (let i = 0; i < curve.length; i += 1) {
-    const x = (i * 2) / curve.length - 1;
-    curve[i] = Math.tanh(x * 2.8);
-  }
-  return curve;
+interface EngineSample {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  recordedRpm: number;
 }
 
 export class EngineAudio {
@@ -30,9 +33,10 @@ export class EngineAudio {
   private effectsBus: GainNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
-  private oscillators: OscillatorNode[] = [];
-  private intakeGain: GainNode | null = null;
-  private exhaustGain: GainNode | null = null;
+  private classicOscillator: OscillatorNode | null = null;
+  private classicFilter: BiquadFilterNode | null = null;
+  private classicGain: GainNode | null = null;
+  private readonly engineSamples: EngineSample[] = [];
   private windGain: GainNode | null = null;
   private tireGain: GainNode | null = null;
   private gravelGain: GainNode | null = null;
@@ -40,6 +44,7 @@ export class EngineAudio {
   private masterVolume = 0.8;
   private engineVolume = 0.75;
   private effectsVolume = 0.7;
+  private soundMode: EngineSoundMode = 'realistic';
   private wasStalled = false;
 
   async start(): Promise<void> {
@@ -60,49 +65,27 @@ export class EngineAudio {
     this.effectsBus.connect(this.masterGain);
     this.masterGain.connect(context.destination);
 
-    const waveshaper = context.createWaveShaper();
-    waveshaper.curve = makeDistortionCurve();
-    waveshaper.oversample = '2x';
     this.engineFilter = context.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 700;
     this.engineGain = context.createGain();
-    this.engineGain.gain.value = 0;
-    waveshaper.connect(this.engineFilter);
+    this.engineGain.gain.value = 1;
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(this.engineBus);
 
-    for (const [type, gainValue] of [['sawtooth', 0.62], ['sine', 0.16], ['triangle', 0.22]] as const) {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.type = type;
-      gain.gain.value = gainValue;
-      oscillator.connect(gain);
-      gain.connect(waveshaper);
-      oscillator.start();
-      this.oscillators.push(oscillator);
-    }
+    this.classicOscillator = context.createOscillator();
+    this.classicOscillator.type = 'sawtooth';
+    this.classicFilter = context.createBiquadFilter();
+    this.classicFilter.type = 'lowpass';
+    this.classicFilter.frequency.value = 900;
+    this.classicGain = context.createGain();
+    this.classicGain.gain.value = 0;
+    this.classicOscillator.connect(this.classicFilter);
+    this.classicFilter.connect(this.classicGain);
+    this.classicGain.connect(this.engineBus);
+    this.classicOscillator.start();
 
     const noiseSource = this.createNoiseSource();
-    const intakeFilter = context.createBiquadFilter();
-    intakeFilter.type = 'highpass';
-    intakeFilter.frequency.value = 850;
-    this.intakeGain = context.createGain();
-    this.intakeGain.gain.value = 0;
-    noiseSource.connect(intakeFilter);
-    intakeFilter.connect(this.intakeGain);
-    this.intakeGain.connect(this.effectsBus);
-
-    const exhaustFilter = context.createBiquadFilter();
-    exhaustFilter.type = 'bandpass';
-    exhaustFilter.frequency.value = 280;
-    exhaustFilter.Q.value = 0.7;
-    this.exhaustGain = context.createGain();
-    this.exhaustGain.gain.value = 0;
-    noiseSource.connect(exhaustFilter);
-    exhaustFilter.connect(this.exhaustGain);
-    this.exhaustGain.connect(this.effectsBus);
-
     const windFilter = context.createBiquadFilter();
     windFilter.type = 'lowpass';
     windFilter.frequency.value = 520;
@@ -131,8 +114,9 @@ export class EngineAudio {
     gravelFilter.connect(this.gravelGain);
     this.gravelGain.connect(this.effectsBus);
 
-    this.applyVolumes();
     await context.resume();
+    await this.loadEngineSamples(context);
+    this.applyVolumes();
   }
 
   update(frame: EngineAudioFrame): void {
@@ -140,18 +124,27 @@ export class EngineAudio {
     const now = this.context.currentTime;
     const rpm = Math.max(0, frame.rpm);
     const throttle = Math.max(0, Math.min(1, frame.throttle));
-    const firingHz = Math.max(1, (rpm / 60) * (ENGINE_CYLINDERS / 2));
-    this.oscillators[0]?.frequency.setTargetAtTime(firingHz, now, 0.035);
-    this.oscillators[1]?.frequency.setTargetAtTime(firingHz * 2, now, 0.035);
-    this.oscillators[2]?.frequency.setTargetAtTime(Math.max(1, firingHz * 0.5), now, 0.035);
+    const firingHz = Math.max(1, (rpm / 60) * 4);
+    this.classicOscillator?.frequency.setTargetAtTime(firingHz, now, 0.035);
+    if (this.classicFilter) {
+      this.classicFilter.frequency.setTargetAtTime(
+        throttle < 0.08 && frame.speed > 2 ? 520 : 900,
+        now,
+        0.06,
+      );
+    }
 
-    const cutoff = Math.min(9000, 420 + rpm * 0.36 + throttle * 1600);
+    const decelFilter = throttle < 0.08 && frame.speed > 2 ? 0.58 : 1;
+    const cutoff = Math.min(9000, (420 + rpm * 0.36 + throttle * 1600) * decelFilter);
     this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
-    const limiter = frame.revLimit ? 0.18 + Math.abs(Math.sin(now * 48)) * 0.74 : 1;
-    const engineLevel = frame.stalled ? 0 : (0.045 + throttle * 0.13) * limiter;
-    this.engineGain.gain.setTargetAtTime(engineLevel, now, 0.035);
-    this.intakeGain?.gain.setTargetAtTime(throttle * 0.22, now, 0.08);
-    this.exhaustGain?.gain.setTargetAtTime(0.035 + throttle * 0.12, now, 0.08);
+    const limiter = frame.revLimit && Math.sin(now * 48) > 0 ? 0.12 : 1;
+    const engineLevel = frame.stalled ? 0 : (0.055 + throttle * 0.12) * limiter;
+    this.classicGain?.gain.setTargetAtTime(
+      this.soundMode === 'classic' || this.engineSamples.length === 0 ? engineLevel : 0,
+      now,
+      0.035,
+    );
+    this.updateSampleMix(rpm, engineLevel, now);
     this.windGain?.gain.setTargetAtTime(Math.min(0.18, frame.speed / 190), now, 0.12);
 
     const tireLevel = frame.wheelspin || frame.skidding
@@ -164,6 +157,10 @@ export class EngineAudio {
 
     if (frame.stalled && !this.wasStalled) this.playEngineOff();
     this.wasStalled = frame.stalled;
+  }
+
+  setEngineSoundMode(mode: EngineSoundMode): void {
+    this.soundMode = mode;
   }
 
   setVolume(channel: VolumeChannel, value: number): void {
@@ -196,6 +193,65 @@ export class EngineAudio {
   crash(): void {
     this.playTone(74, 0.28, 0.22, 'triangle');
     this.playTone(42, 0.36, 0.18, 'sine');
+  }
+
+  private async loadEngineSamples(context: AudioContext): Promise<void> {
+    const engineFilter = this.engineFilter;
+    if (!engineFilter) throw new Error('Engine filter is not initialized');
+    const results = await Promise.all(ENGINE_SAMPLE_SLOTS.map(async (slot) => {
+      try {
+        const response = await fetch(slot.url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const buffer = await context.decodeAudioData(await response.arrayBuffer());
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        gain.gain.value = 0;
+        source.buffer = buffer;
+        source.loop = true;
+        source.connect(gain);
+        gain.connect(engineFilter);
+        source.start();
+        return { source, gain, recordedRpm: slot.recordedRpm };
+      } catch (error) {
+        console.warn(`Engine sample unavailable (${slot.url}); using synthesized fallback.`, error);
+        return null;
+      }
+    }));
+    this.engineSamples.push(...results.filter((sample): sample is EngineSample => sample !== null));
+  }
+
+  private updateSampleMix(rpm: number, level: number, now: number): void {
+    const sorted = [...this.engineSamples].sort((a, b) => a.recordedRpm - b.recordedRpm);
+    for (const sample of sorted) {
+      sample.source.playbackRate.setTargetAtTime(
+        Math.max(0.5, Math.min(2.4, rpm / sample.recordedRpm)),
+        now,
+        0.045,
+      );
+      sample.gain.gain.setTargetAtTime(0, now, 0.045);
+    }
+    if (this.soundMode !== 'realistic' || sorted.length === 0) return;
+
+    let lower = sorted[0];
+    let upper = sorted[sorted.length - 1];
+    for (let i = 1; i < sorted.length; i += 1) {
+      if (rpm <= sorted[i].recordedRpm) {
+        lower = sorted[i - 1];
+        upper = sorted[i];
+        break;
+      }
+    }
+    if (lower === upper || rpm <= lower.recordedRpm) {
+      lower.gain.gain.setTargetAtTime(level, now, 0.045);
+      return;
+    }
+    if (rpm >= upper.recordedRpm) {
+      upper.gain.gain.setTargetAtTime(level, now, 0.045);
+      return;
+    }
+    const t = (rpm - lower.recordedRpm) / (upper.recordedRpm - lower.recordedRpm);
+    lower.gain.gain.setTargetAtTime(level * Math.cos(t * Math.PI / 2), now, 0.045);
+    upper.gain.gain.setTargetAtTime(level * Math.sin(t * Math.PI / 2), now, 0.045);
   }
 
   private createNoiseSource(): AudioBufferSourceNode {

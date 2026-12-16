@@ -93,6 +93,8 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 .settings-panel { max-height: calc(100vh - 44px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
 .audio-settings { margin-bottom: 12px; }
 .audio-settings select { grid-column: 1 / -1; width: 100%; padding: 8px; color: #eef0e9; background: #202a25; border: 1px solid rgba(220,232,205,.2); font: 13px var(--mono); }
+.audio-settings .select-setting { grid-template-columns: 1fr; }
+.settings-check { margin: 14px 0; }
 .binding-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 14px; margin-bottom: 18px; }
 .binding-grid label { display: grid; gap: 5px; color: #cdd4ca; font-size: 13px; }
 .binding-grid input { width: 100%; padding: 7px; color: var(--lime); background: #202a25; border: 1px solid rgba(220,232,205,.2); font: 11px var(--mono); }

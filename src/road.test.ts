@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CURVATURE_RATE, ProceduralRoad, ROAD_SAMPLE_SPACING } from './road';
+import {
+  MAX_CURVATURE_RATE,
+  MAX_ROAD_CURVATURE,
+  ProceduralRoad,
+  ROAD_SAMPLE_SPACING,
+} from './road';
 
 describe('ProceduralRoad', () => {
   it('creates an identical centerline from a replay seed', () => {
@@ -26,6 +31,14 @@ describe('ProceduralRoad', () => {
       (sample, index) => Math.abs(sample.curvature - road.samples[index].curvature) <= maxStep,
     );
     expect(smooth).toBe(true);
+  });
+
+  it('keeps every road section within the declared maximum curvature', () => {
+    const road = new ProceduralRoad('maximum-curvature-test');
+    road.generateTo(20_000);
+    expect(road.samples.every(
+      (sample) => Math.abs(sample.curvature) <= MAX_ROAD_CURVATURE,
+    )).toBe(true);
   });
 
   it('keeps the centerline finite over 20 km', () => {

@@ -1,0 +1,427 @@
+import { type IncomingMessage, type ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
+import { TLSSocket } from 'node:tls';
+import {
+  createClearedSessionCookie,
+  createSessionCookie,
+  getCookieValue,
+  phraseMatches,
+  SESSION_COOKIE_NAME,
+  verifySessionToken,
+} from './auth.js';
+import { type SeedStore } from './db.js';
+import { resolveClientAddress } from './ip.js';
+import { RATE_LIMIT_POLICY } from './rate-limit-policy.js';
+
+const MAX_BODY_BYTES = 8_192;
+const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type NextFunction = (error?: unknown) => void;
+export type ApiMiddleware = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  next: NextFunction,
+) => void;
+
+export interface ApiOptions {
+  store: SeedStore | undefined;
+  devPhrase: string | undefined;
+  sessionSecret: string | undefined;
+  trustProxy: boolean;
+  activeWindowSeconds: number;
+  now?: () => number;
+}
+
+class RequestBodyError extends Error {
+  constructor(readonly statusCode: 400 | 413) {
+    super('Invalid request body');
+  }
+}
+
+function sendJson(res: ServerResponse, statusCode: number, value: unknown): void {
+  const body = JSON.stringify(value);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Length', Buffer.byteLength(body));
+  res.end(body);
+}
+
+function sendEmpty(res: ServerResponse, statusCode: number): void {
+  res.statusCode = statusCode;
+  res.end();
+}
+
+function requestPath(req: IncomingMessage): string {
+  return new URL(req.url ?? '/', 'http://localhost').pathname;
+}
+
+function objectBody(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const contentType = req.headers['content-type'];
+  const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (mediaType !== 'application/json') {
+    throw new RequestBodyError(400);
+  }
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buffer.byteLength;
+    if (totalBytes > MAX_BODY_BYTES) throw new RequestBodyError(413);
+    chunks.push(buffer);
+  }
+
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new RequestBodyError(400);
+    throw error;
+  }
+}
+
+function getAddressKey(req: IncomingMessage, trustProxy: boolean): {
+  key: string;
+  ipV4: string | null;
+} {
+  const forwardedFor = req.headers['x-forwarded-for'];
+  const forwardedHeader = Array.isArray(forwardedFor) ? forwardedFor.join(',') : forwardedFor;
+  const client = resolveClientAddress(
+    req.socket.remoteAddress,
+    forwardedHeader,
+    trustProxy,
+  );
+  return { key: client.address ?? 'unknown', ipV4: client.ipV4 };
+}
+
+function isHttpsRequest(req: IncomingMessage, trustProxy: boolean): boolean {
+  if (req.socket instanceof TLSSocket) return true;
+  if (!trustProxy) return false;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const firstProto = (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto)
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  return firstProto === 'https';
+}
+
+function failureResponse(res: ServerResponse, statusCode: number, message: string): void {
+  sendJson(res, statusCode, { error: message });
+}
+
+export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
+  const now = options.now ?? Date.now;
+
+  const handle = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: NextFunction,
+  ): Promise<void> => {
+    let pathname: string;
+    try {
+      pathname = requestPath(req);
+    } catch {
+      failureResponse(res, 400, 'Invalid request');
+      return;
+    }
+    if (!pathname.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const store = options.store;
+    if (!store) {
+      failureResponse(res, 503, 'Supabase service is not configured');
+      return;
+    }
+
+    if (pathname === '/api/seed' && req.method === 'POST') {
+      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestTime = now();
+      if (
+        requestAddress.ipV4 &&
+        await store.isIpBanned(requestAddress.ipV4, requestTime)
+      ) {
+        failureResponse(res, 403, 'This network is blocked');
+        return;
+      }
+      if (!await store.hitRateLimit(
+        `seed:${requestAddress.key}`,
+        RATE_LIMIT_POLICY.seed.limit,
+        RATE_LIMIT_POLICY.seed.windowSeconds,
+        requestTime,
+      )) {
+        failureResponse(res, 429, 'Too many requests');
+        return;
+      }
+
+      let bodyValue: unknown;
+      try {
+        bodyValue = await readJsonBody(req);
+      } catch (error) {
+        if (error instanceof RequestBodyError) {
+          failureResponse(res, error.statusCode, 'Invalid seed request');
+          return;
+        }
+        throw error;
+      }
+      const body = objectBody(bodyValue);
+      if (
+        !body ||
+        typeof body.seed !== 'string' ||
+        body.seed.length < 1 ||
+        body.seed.length > 64
+      ) {
+        failureResponse(res, 400, 'Invalid seed request');
+        return;
+      }
+      await store.insertSeed(body.seed, requestAddress.ipV4, requestTime);
+      sendEmpty(res, 204);
+      return;
+    }
+
+    if (pathname === '/api/heartbeat' && req.method === 'POST') {
+      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestTime = now();
+      if (
+        requestAddress.ipV4 &&
+        await store.isIpBanned(requestAddress.ipV4, requestTime)
+      ) {
+        failureResponse(res, 403, 'This network is blocked');
+        return;
+      }
+      let bodyValue: unknown;
+      try {
+        bodyValue = await readJsonBody(req);
+      } catch (error) {
+        if (error instanceof RequestBodyError) {
+          failureResponse(res, error.statusCode, 'Invalid heartbeat request');
+          return;
+        }
+        throw error;
+      }
+      const body = objectBody(bodyValue);
+      if (
+        !body ||
+        typeof body.clientId !== 'string' ||
+        !CLIENT_ID_PATTERN.test(body.clientId) ||
+        (body.seed !== undefined &&
+          body.seed !== null &&
+          (typeof body.seed !== 'string' || body.seed.length < 1 || body.seed.length > 64))
+      ) {
+        failureResponse(res, 400, 'Invalid heartbeat request');
+        return;
+      }
+      if (!await store.hitRateLimit(
+        `heartbeat_ip:${requestAddress.key}`,
+        RATE_LIMIT_POLICY.heartbeat_ip.limit,
+        RATE_LIMIT_POLICY.heartbeat_ip.windowSeconds,
+        requestTime,
+      )) {
+        failureResponse(res, 429, 'Too many heartbeat requests from this network');
+        return;
+      }
+      if (!await store.hitRateLimit(
+        `heartbeat:${body.clientId}`,
+        RATE_LIMIT_POLICY.heartbeat.limit,
+        RATE_LIMIT_POLICY.heartbeat.windowSeconds,
+        requestTime,
+      )) {
+        failureResponse(res, 429, 'Too many heartbeat requests');
+        return;
+      }
+      await store.recordHeartbeat(
+        body.clientId,
+        requestAddress.ipV4,
+        typeof body.seed === 'string' ? body.seed : null,
+        requestTime,
+      );
+      sendEmpty(res, 204);
+      return;
+    }
+
+    if (pathname === '/api/dev/login' && req.method === 'POST') {
+      const requestAddress = getAddressKey(req, options.trustProxy);
+      const requestTime = now();
+      const loginRateLimitKey = `login:${requestAddress.key}`;
+      if (!await store.isRateLimitAllowed(
+        loginRateLimitKey,
+        RATE_LIMIT_POLICY.login.limit,
+        RATE_LIMIT_POLICY.login.windowSeconds,
+        requestTime,
+      )) {
+        failureResponse(res, 429, 'Too many login attempts. Try again later.');
+        return;
+      }
+
+      if (!options.devPhrase || !options.sessionSecret) {
+        failureResponse(res, 503, 'Console unavailable');
+        return;
+      }
+
+      let bodyValue: unknown;
+      try {
+        bodyValue = await readJsonBody(req);
+      } catch (error) {
+        if (error instanceof RequestBodyError) {
+          failureResponse(res, error.statusCode, 'Invalid login request');
+          return;
+        }
+        throw error;
+      }
+      const body = objectBody(bodyValue);
+      if (!body || typeof body.phrase !== 'string') {
+        failureResponse(res, 400, 'Invalid login request');
+        return;
+      }
+      if (!phraseMatches(body.phrase, options.devPhrase)) {
+        if (!await store.hitRateLimit(
+          loginRateLimitKey,
+          RATE_LIMIT_POLICY.login.limit,
+          RATE_LIMIT_POLICY.login.windowSeconds,
+          requestTime,
+        )) {
+          failureResponse(res, 429, 'Too many login attempts. Try again later.');
+          return;
+        }
+        failureResponse(res, 401, 'Authentication failed');
+        return;
+      }
+
+      const secure = isHttpsRequest(req, options.trustProxy);
+      res.setHeader('Set-Cookie', createSessionCookie(options.sessionSecret, requestTime, secure));
+      sendEmpty(res, 204);
+      return;
+    }
+
+    if (pathname === '/api/dev/logout' && req.method === 'POST') {
+      res.setHeader(
+        'Set-Cookie',
+        createClearedSessionCookie(isHttpsRequest(req, options.trustProxy)),
+      );
+      sendEmpty(res, 204);
+      return;
+    }
+
+    if (pathname.startsWith('/api/dev/')) {
+      res.setHeader('Cache-Control', 'no-store');
+      const token = getCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+      if (!options.sessionSecret || !verifySessionToken(token, options.sessionSecret, now())) {
+        failureResponse(res, 401, 'Authentication required');
+        return;
+      }
+
+      if (pathname === '/api/dev/stats' && req.method === 'GET') {
+        sendJson(res, 200, await store.getStats(now(), options.activeWindowSeconds));
+        return;
+      }
+      if (pathname === '/api/dev/heartbeats' && req.method === 'GET') {
+        sendJson(res, 200, await store.getHeartbeats(100));
+        return;
+      }
+      if (pathname === '/api/dev/bans' && req.method === 'GET') {
+        sendJson(res, 200, await store.getActiveBans(now()));
+        return;
+      }
+      if (pathname === '/api/dev/rate-limits' && req.method === 'GET') {
+        sendJson(res, 200, await store.getRateLimits(now(), 100));
+        return;
+      }
+      if (pathname === '/api/dev/bans' && req.method === 'POST') {
+        const requestAddress = getAddressKey(req, options.trustProxy);
+        if (!await store.hitRateLimit(
+          `admin:${requestAddress.key}`,
+          RATE_LIMIT_POLICY.admin.limit,
+          RATE_LIMIT_POLICY.admin.windowSeconds,
+          now(),
+        )) {
+          failureResponse(res, 429, 'Too many administrative requests');
+          return;
+        }
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid ban request');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const ipV4 = typeof body?.ipV4 === 'string' ? body.ipV4 : '';
+        const duration = body?.duration;
+        const reason = body?.reason;
+        if (
+          isIP(ipV4) !== 4 ||
+          (duration !== '1_week' && duration !== 'permanent') ||
+          (reason !== undefined &&
+            reason !== null &&
+            (typeof reason !== 'string' || reason.length > 200))
+        ) {
+          failureResponse(res, 400, 'Invalid ban request');
+          return;
+        }
+        const created = await store.banIp(
+          ipV4,
+          duration,
+          typeof reason === 'string' && reason.trim() ? reason.trim() : null,
+          now(),
+        );
+        sendJson(res, 201, created);
+        return;
+      }
+      if (pathname === '/api/dev/unban' && req.method === 'POST') {
+        const requestAddress = getAddressKey(req, options.trustProxy);
+        if (!await store.hitRateLimit(
+          `admin:${requestAddress.key}`,
+          RATE_LIMIT_POLICY.admin.limit,
+          RATE_LIMIT_POLICY.admin.windowSeconds,
+          now(),
+        )) {
+          failureResponse(res, 429, 'Too many administrative requests');
+          return;
+        }
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid unban request');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const ipV4 = typeof body?.ipV4 === 'string' ? body.ipV4 : '';
+        if (isIP(ipV4) !== 4) {
+          failureResponse(res, 400, 'Invalid unban request');
+          return;
+        }
+        await store.unbanIp(ipV4, now());
+        sendEmpty(res, 204);
+        return;
+      }
+      res.setHeader('Allow', 'GET, POST');
+      failureResponse(res, 404, 'Not found');
+      return;
+    }
+
+    if (pathname === '/api/seed' || pathname === '/api/heartbeat') {
+      res.setHeader('Allow', 'POST');
+      failureResponse(res, 405, 'Method not allowed');
+      return;
+    }
+
+    failureResponse(res, 404, 'Not found');
+  };
+
+  return (req, res, next): void => {
+    void handle(req, res, next).catch((error: unknown) => {
+      next(error instanceof Error ? error : new Error('API request failed'));
+    });
+  };
+}

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { ProceduralRoad, type Biome, type RoadSample } from './road';
+import { ProceduralRoad, type Biome, type RoadSurfaceSample } from './road';
 
 export const LANE_WIDTH = 3.6;
 export const LANE_OFFSETS = [-1.5, -0.5, 0.5, 1.5].map((lane) => lane * LANE_WIDTH);
 export const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
 const CHUNK_LENGTH = 50;
 const ROAD_BEHIND = 100;
-const ROAD_AHEAD = 500;
+const ROAD_AHEAD = 850;
 
 const BIOME_COLORS: Record<Biome, { ground: number; foliage: number; hill: number; fog: number }> = {
   green: { ground: 0x708264, foliage: 0x42634a, hill: 0x647b71, fog: 0xc9d9d4 },
@@ -44,14 +44,6 @@ function geometryFromPositions(positions: number[]): THREE.BufferGeometry {
   return geometry;
 }
 
-function offsetPoint(sample: RoadSample, lateral: number): THREE.Vector3 {
-  return new THREE.Vector3(
-    sample.x + Math.cos(sample.heading) * lateral,
-    sample.y,
-    sample.z - Math.sin(sample.heading) * lateral,
-  );
-}
-
 export class LoopTrack {
   readonly road: ProceduralRoad;
   readonly length = Number.POSITIVE_INFINITY;
@@ -84,17 +76,21 @@ export class LoopTrack {
   }
 
   point(distance: number, lateral = 0): THREE.Vector3 {
-    const sample = this.road.sampleAt(distance);
-    return offsetPoint(sample, lateral).sub(this.origin);
+    return this.sample(distance, lateral).position;
   }
 
   absolutePoint(distance: number, lateral = 0): THREE.Vector3 {
-    return offsetPoint(this.road.sampleAt(distance), lateral);
+    return this.road.sample(distance, lateral).position;
+  }
+
+  sample(distance: number, lateral = 0): RoadSurfaceSample {
+    const sample = this.road.sample(distance, lateral);
+    sample.position.sub(this.origin);
+    return sample;
   }
 
   tangent(distance: number): THREE.Vector3 {
-    const sample = this.road.sampleAt(distance);
-    return new THREE.Vector3(Math.sin(sample.heading), Math.sin(sample.grade), Math.cos(sample.heading)).normalize();
+    return this.road.sample(distance).tangent;
   }
 
   advance(distance: number, meters: number): number {
@@ -164,13 +160,11 @@ export class LoopTrack {
   private createChunk(chunkId: number): THREE.Group {
     const start = chunkId * CHUNK_LENGTH;
     const end = start + CHUNK_LENGTH;
-    const middle = this.road.sampleAt(start + CHUNK_LENGTH / 2);
+    const middleDistance = start + CHUNK_LENGTH / 2;
+    const middle = this.road.sampleAt(middleDistance);
+    const middlePosition = this.road.sample(middleDistance).position;
     const group = new THREE.Group();
-    group.position.set(
-      middle.x - this.origin.x,
-      middle.y - this.origin.y,
-      middle.z - this.origin.z,
-    );
+    group.position.copy(middlePosition).sub(this.origin);
     const biomeColors = BIOME_COLORS[middle.biome];
 
     const terrainPositions: number[] = [];
@@ -178,10 +172,8 @@ export class LoopTrack {
     const edgePositions: number[] = [];
     const markingPositions: number[] = [];
     for (let distance = start; distance < end; distance += 2) {
-      const a = this.road.sampleAt(distance);
-      const b = this.road.sampleAt(Math.min(end, distance + 2));
-      const localA = (offset: number): THREE.Vector3 => offsetPoint(a, offset).sub(middle);
-      const localB = (offset: number): THREE.Vector3 => offsetPoint(b, offset).sub(middle);
+      const localA = (offset: number): THREE.Vector3 => this.road.sample(distance, offset).position.sub(middlePosition);
+      const localB = (offset: number): THREE.Vector3 => this.road.sample(Math.min(end, distance + 2), offset).position.sub(middlePosition);
       appendQuad(terrainPositions, localA(-90), localB(-90), localB(90), localA(90));
       appendQuad(roadPositions, localA(-ROAD_HALF_WIDTH), localB(-ROAD_HALF_WIDTH), localB(ROAD_HALF_WIDTH), localA(ROAD_HALF_WIDTH));
 
@@ -219,7 +211,7 @@ export class LoopTrack {
     group.add(new THREE.Mesh(geometryFromPositions(markingPositions), MARKING_MATERIAL));
     group.add(new THREE.Mesh(geometryFromPositions(edgePositions), EDGE_MATERIAL));
 
-    this.addChunkScenery(group, chunkId, start, middle, biomeColors);
+    this.addChunkScenery(group, chunkId, start, middlePosition, biomeColors);
     return group;
   }
 
@@ -227,7 +219,7 @@ export class LoopTrack {
     group: THREE.Group,
     chunkId: number,
     start: number,
-    middle: RoadSample,
+    middlePosition: THREE.Vector3,
     colors: { foliage: number; hill: number },
   ): void {
     const treeCount = 12;
@@ -249,8 +241,7 @@ export class LoopTrack {
       const distance = start + this.road.randomAt(start + i * 3.9, chunkId * 67 + i) * CHUNK_LENGTH;
       const side = i % 2 === 0 ? -1 : 1;
       const lateral = side * (ROAD_HALF_WIDTH + 5 + this.road.randomAt(distance, i + 13) * 20);
-      const sample = this.road.sampleAt(distance);
-      const tree = offsetPoint(sample, lateral).sub(middle);
+      const tree = this.road.sample(distance, lateral).position.sub(middlePosition);
       const height = 0.75 + this.road.randomAt(distance, i + 29) * 0.6;
       position.set(tree.x, tree.y + 1.4, tree.z);
       scale.set(1, height, 1);
@@ -267,7 +258,7 @@ export class LoopTrack {
 
     for (const side of [-1, 1]) {
       const hillSample = this.road.sampleAt(start + CHUNK_LENGTH * (side < 0 ? 0.25 : 0.75));
-      const hillPoint = offsetPoint(hillSample, side * 115).sub(middle);
+      const hillPoint = this.road.sample(hillSample.distance, side * 115).position.sub(middlePosition);
       const hill = new THREE.Mesh(
         HILL_GEOMETRY,
         new THREE.MeshStandardMaterial({ color: colors.hill, flatShading: true, roughness: 1 }),

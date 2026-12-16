@@ -1,0 +1,52 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { LANE_OFFSETS, LoopTrack } from './track';
+import { TrafficManager } from './traffic';
+import { VEHICLE_RIDE_HEIGHT } from './vehicles';
+
+describe('traffic road placement', () => {
+  it('keeps sampled cars on the elevated road across random lanes and distances', () => {
+    const scene = new THREE.Scene();
+    const track = new LoopTrack(scene, 'traffic-height-test');
+    const traffic = new TrafficManager(scene, track);
+    traffic.setDensity(1);
+    const car = traffic.cars[0];
+    if (!car) throw new Error('Traffic manager did not create its first car');
+
+    let state = 0x4f1bbcdc;
+    const random = (): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+
+    for (let i = 0; i < 1000; i += 1) {
+      const distance = random() * 20_000;
+      const lane = Math.floor(random() * LANE_OFFSETS.length);
+      car.distance = distance;
+      car.lane = lane;
+      traffic.update(0, distance - 200);
+      const surface = track.sample(distance, LANE_OFFSETS[lane]);
+      const roadPosition = surface.position;
+      const carForward = new THREE.Vector3(0, 0, 1)
+        .applyQuaternion(car.mesh.quaternion)
+        .normalize();
+
+      expect(Number.isFinite(car.mesh.position.y)).toBe(true);
+      expect(car.mesh.position.y).toBeCloseTo(roadPosition.y + VEHICLE_RIDE_HEIGHT, 1);
+      expect(Number.isFinite(car.mesh.position.x)).toBe(true);
+      expect(Number.isFinite(car.mesh.position.z)).toBe(true);
+      expect(carForward.distanceTo(surface.tangent)).toBeLessThan(1e-6);
+      for (const value of [
+        ...surface.position.toArray(),
+        ...surface.tangent.toArray(),
+        ...surface.normal.toArray(),
+        ...surface.lateral.toArray(),
+        surface.pitch,
+        surface.roll,
+        ...car.mesh.quaternion.toArray(),
+      ]) {
+        expect(Number.isFinite(value)).toBe(true);
+      }
+    }
+  });
+});

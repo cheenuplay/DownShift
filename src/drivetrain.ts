@@ -66,7 +66,9 @@ export class Drivetrain {
 
   /** Call when hitting another car. */
   crash(otherSpeed: number): void {
-    this.speed = Math.min(this.speed, otherSpeed) * 0.6;
+    const currentSpeed = Number.isFinite(this.speed) ? Math.max(0, this.speed) : 0;
+    const safeOtherSpeed = Number.isFinite(otherSpeed) ? Math.max(0, otherSpeed) : 0;
+    this.speed = Math.max(0, Math.min(currentSpeed, safeOtherSpeed) * 0.6);
   }
 
   update(dt: number, input: DriveInput, grade = 0, surfaceGrip = 1, rollingMultiplier = 1): void {

@@ -1,11 +1,30 @@
 import { type CarStats, Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
+import { type EngineSoundMode } from './audio';
+import { steeringFromButtons } from './player';
 
 type BindingAction =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'clutch'
   | 'shiftUp' | 'shiftDown' | 'camera' | 'mute' | 'pause';
 type CameraMode = 'chase' | 'hood';
 type VolumeChannel = 'master' | 'engine' | 'effects';
+const SETTINGS_STORAGE_KEY = 'gearUpDownShiftSettings';
+
+interface SavedSettings {
+  invertSteering: boolean;
+  steeringSensitivity: number;
+  steeringCapEnabled: boolean;
+  steeringCapPercent: number;
+  engineSound: EngineSoundMode;
+}
+
+const savedSettings: SavedSettings = {
+  invertSteering: false,
+  steeringSensitivity: 1,
+  steeringCapEnabled: true,
+  steeringCapPercent: 90,
+  engineSound: 'realistic',
+};
 
 const DEFAULT_KEY_BINDINGS: Record<BindingAction, string[]> = {
   throttle: ['w', 'ArrowUp'],
@@ -48,6 +67,49 @@ function loadBindings(): void {
   }
 }
 
+function loadSettings(): void {
+  try {
+    const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!saved) return;
+    const parsed: unknown = JSON.parse(saved);
+    if (typeof parsed !== 'object' || parsed === null) return;
+    const values = parsed as Record<string, unknown>;
+    if (typeof values.invertSteering === 'boolean') savedSettings.invertSteering = values.invertSteering;
+    if (typeof values.steeringCapEnabled === 'boolean') {
+      savedSettings.steeringCapEnabled = values.steeringCapEnabled;
+    }
+    if (
+      typeof values.steeringCapPercent === 'number' &&
+      Number.isFinite(values.steeringCapPercent) &&
+      values.steeringCapPercent >= 35 &&
+      values.steeringCapPercent <= 90
+    ) {
+      savedSettings.steeringCapPercent = values.steeringCapPercent;
+    }
+    if (
+      typeof values.steeringSensitivity === 'number' &&
+      Number.isFinite(values.steeringSensitivity) &&
+      values.steeringSensitivity >= 0.5 &&
+      values.steeringSensitivity <= 2
+    ) {
+      savedSettings.steeringSensitivity = values.steeringSensitivity;
+    }
+    if (values.engineSound === 'realistic' || values.engineSound === 'classic') {
+      savedSettings.engineSound = values.engineSound;
+    }
+  } catch (error) {
+    console.error('Unable to load saved settings:', error);
+  }
+}
+
+function saveSettings(): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(savedSettings));
+  } catch (error) {
+    console.error('Unable to save settings:', error);
+  }
+}
+
 function saveBindings(): void {
   try {
     localStorage.setItem('gearUpDownShiftKeys', JSON.stringify(KEY_BINDINGS));
@@ -64,6 +126,7 @@ function displayKey(key: string): string {
 }
 
 loadBindings();
+loadSettings();
 
 export interface Controls {
   throttle: boolean;
@@ -83,6 +146,13 @@ export interface UiActions {
   setCameraMode(mode: CameraMode): void;
   toggleMute(): void;
   setVolume(channel: VolumeChannel, value: number): void;
+  setSteeringSettings(
+    invert: boolean,
+    sensitivity: number,
+    capEnabled: boolean,
+    capPercent: number,
+  ): void;
+  setEngineSound(mode: EngineSoundMode): void;
   trafficDensity(value: number): void;
   clutchAssist(enabled: boolean): void;
 }
@@ -150,6 +220,13 @@ export function initializeUi(
   const pauseMenuPanel = $('pause-menu-panel');
   const settingsPanel = $('settings-panel');
   const cameraMode = $('camera-mode') as HTMLSelectElement;
+  const steeringInvert = $('invert-steering') as HTMLInputElement;
+  const steeringSensitivity = $('steering-sensitivity') as HTMLInputElement;
+  const steeringSensitivityOutput = $('steering-sensitivity-value');
+  const steeringCapEnabled = $('steering-cap-enabled') as HTMLInputElement;
+  const steeringCap = $('steering-cap') as HTMLInputElement;
+  const steeringCapOutput = $('steering-cap-value');
+  const engineSound = $('engine-sound') as HTMLSelectElement;
   const releaseInputs = [
     $('clutch-release') as HTMLInputElement,
     $('pause-clutch-release') as HTMLInputElement,
@@ -299,6 +376,46 @@ export function initializeUi(
       actions.setVolume(channel, value);
     });
   }
+  steeringInvert.checked = savedSettings.invertSteering;
+  steeringSensitivity.value = savedSettings.steeringSensitivity.toString();
+  steeringSensitivityOutput.textContent = `${savedSettings.steeringSensitivity.toFixed(1)}x`;
+  steeringCapEnabled.checked = savedSettings.steeringCapEnabled;
+  steeringCap.value = savedSettings.steeringCapPercent.toString();
+  steeringCap.disabled = !savedSettings.steeringCapEnabled;
+  steeringCapOutput.textContent = `${savedSettings.steeringCapPercent}%`;
+  engineSound.value = savedSettings.engineSound;
+  const updateSteeringSettings = (): void => {
+    savedSettings.invertSteering = steeringInvert.checked;
+    savedSettings.steeringSensitivity = Number(steeringSensitivity.value);
+    savedSettings.steeringCapEnabled = steeringCapEnabled.checked;
+    savedSettings.steeringCapPercent = Number(steeringCap.value);
+    steeringCap.disabled = !savedSettings.steeringCapEnabled;
+    steeringSensitivityOutput.textContent = `${savedSettings.steeringSensitivity.toFixed(1)}x`;
+    steeringCapOutput.textContent = `${savedSettings.steeringCapPercent}%`;
+    saveSettings();
+    actions.setSteeringSettings(
+      savedSettings.invertSteering,
+      savedSettings.steeringSensitivity,
+      savedSettings.steeringCapEnabled,
+      savedSettings.steeringCapPercent,
+    );
+  };
+  steeringInvert.addEventListener('change', updateSteeringSettings);
+  steeringSensitivity.addEventListener('input', updateSteeringSettings);
+  steeringCapEnabled.addEventListener('change', updateSteeringSettings);
+  steeringCap.addEventListener('input', updateSteeringSettings);
+  engineSound.addEventListener('change', () => {
+    savedSettings.engineSound = engineSound.value === 'classic' ? 'classic' : 'realistic';
+    saveSettings();
+    actions.setEngineSound(savedSettings.engineSound);
+  });
+  actions.setSteeringSettings(
+    savedSettings.invertSteering,
+    savedSettings.steeringSensitivity,
+    savedSettings.steeringCapEnabled,
+    savedSettings.steeringCapPercent,
+  );
+  actions.setEngineSound(savedSettings.engineSound);
   document.querySelectorAll<HTMLInputElement>('[data-bind]').forEach((input) => {
     const action = input.dataset.bind;
     if (!isBindingAction(action)) return;
@@ -322,7 +439,7 @@ export function initializeUi(
   const updateControls = (): void => {
     controls.throttle = pressed('throttle');
     controls.brake = pressed('brake');
-    controls.steer = Number(pressed('steerRight')) - Number(pressed('steerLeft'));
+    controls.steer = steeringFromButtons(pressed('steerLeft'), pressed('steerRight'));
     controls.clutch = pressed('clutch');
     clutchPedal.setHeld(controls.clutch);
   };
