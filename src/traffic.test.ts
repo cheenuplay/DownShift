@@ -49,4 +49,22 @@ describe('traffic road placement', () => {
       }
     }
   });
+
+  it('spawns oncoming cars ahead of the player and 180 degrees opposite', () => {
+    const scene = new THREE.Scene();
+    const track = new LoopTrack(scene, 'oncoming-test');
+    const traffic = new TrafficManager(scene, track);
+    traffic.setDensity(0);
+    traffic.setOncomingDensity(4);
+    const oncoming = traffic.cars.filter((car) => car.oncoming);
+    expect(oncoming.length).toBe(4);
+    for (const car of oncoming) {
+      expect(car.distance).toBeGreaterThanOrEqual(300);
+      const surface = track.sample(car.distance, LANE_OFFSETS[car.lane]);
+      const carForward = new THREE.Vector3(0, 0, 1)
+        .applyQuaternion(car.mesh.quaternion)
+        .normalize();
+      expect(carForward.distanceTo(surface.tangent.clone().negate())).toBeLessThan(1e-6);
+    }
+  });
 });

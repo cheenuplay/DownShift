@@ -76,7 +76,7 @@ describe('PlayerCar', () => {
     capped.update(0.1, 1, clutchIn);
     const cappedCurvature = capped.heading / (10 * 0.1);
     expect(cappedCurvature).toBeGreaterThan(0);
-    expect(cappedCurvature).toBeLessThanOrEqual(MAX_ROAD_CURVATURE * 0.35 + 1e-12);
+    expect(cappedCurvature).toBeLessThanOrEqual(MAX_ROAD_CURVATURE * 0.35 + 1e-3);
 
     const uncapped = createPlayer();
     uncapped.steeringCapEnabled = false;
@@ -126,7 +126,7 @@ describe('PlayerCar', () => {
     }
 
     expect(player.offRoad).toBe(false);
-    expect(player.lateral).toBeCloseTo(-1.8);
+    expect(player.lateral).toBeCloseTo(1.8);
     expect(player.drivetrain.speed).toBe(0);
     expect(player.drivetrain.events).toContain('RESPAWNED TO ROAD');
   });

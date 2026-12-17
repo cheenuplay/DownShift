@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { ProceduralRoad, type Biome, type RoadSurfaceSample } from './road';
 
 export const LANE_WIDTH = 3.6;
-export const LANE_OFFSETS = [-1.5, -0.5, 0.5, 1.5].map((lane) => lane * LANE_WIDTH);
+export const SAME_DIRECTION_LANE_OFFSETS = [1.8, 5.4];
+export const ONCOMING_LANE_OFFSETS = [-1.8, -5.4];
+export const LANE_OFFSETS = [...ONCOMING_LANE_OFFSETS, ...SAME_DIRECTION_LANE_OFFSETS];
 export const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
 const CHUNK_LENGTH = 50;
 const ROAD_BEHIND = 100;
@@ -21,6 +23,7 @@ const ROAD_MATERIAL = new THREE.MeshStandardMaterial({
   side: THREE.DoubleSide,
 });
 const MARKING_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xd7d5bb, side: THREE.DoubleSide });
+const CENTER_LINE_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xd4b72e, side: THREE.DoubleSide });
 const EDGE_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xe7d8ac, side: THREE.DoubleSide });
 const TREE_TRUNK_GEOMETRY = new THREE.CylinderGeometry(0.25, 0.4, 2.8, 5);
 const TREE_CROWN_GEOMETRY = new THREE.ConeGeometry(2.1, 5.2, 6);
@@ -171,11 +174,21 @@ export class LoopTrack {
     const roadPositions: number[] = [];
     const edgePositions: number[] = [];
     const markingPositions: number[] = [];
+    const centerPositions: number[] = [];
     for (let distance = start; distance < end; distance += 2) {
       const localA = (offset: number): THREE.Vector3 => this.road.sample(distance, offset).position.sub(middlePosition);
       const localB = (offset: number): THREE.Vector3 => this.road.sample(Math.min(end, distance + 2), offset).position.sub(middlePosition);
       appendQuad(terrainPositions, localA(-90), localB(-90), localB(90), localA(90));
       appendQuad(roadPositions, localA(-ROAD_HALF_WIDTH), localB(-ROAD_HALF_WIDTH), localB(ROAD_HALF_WIDTH), localA(ROAD_HALF_WIDTH));
+      for (const line of [-0.14, 0.14]) {
+        appendQuad(
+          centerPositions,
+          localA(line - 0.045),
+          localB(line - 0.045),
+          localB(line + 0.045),
+          localA(line + 0.045),
+        );
+      }
 
       for (const edge of [-ROAD_HALF_WIDTH + 0.22, ROAD_HALF_WIDTH - 0.22]) {
         const innerA = localA(edge - Math.sign(edge) * 0.12);
@@ -186,7 +199,7 @@ export class LoopTrack {
       }
 
       if (Math.floor(distance / 8) % 2 === 0) {
-        for (const line of [-LANE_WIDTH, 0, LANE_WIDTH]) {
+        for (const line of [-LANE_WIDTH, LANE_WIDTH]) {
           appendQuad(
             markingPositions,
             localA(line - 0.05),
@@ -209,6 +222,7 @@ export class LoopTrack {
     road.receiveShadow = true;
     group.add(road);
     group.add(new THREE.Mesh(geometryFromPositions(markingPositions), MARKING_MATERIAL));
+    group.add(new THREE.Mesh(geometryFromPositions(centerPositions), CENTER_LINE_MATERIAL));
     group.add(new THREE.Mesh(geometryFromPositions(edgePositions), EDGE_MATERIAL));
 
     this.addChunkScenery(group, chunkId, start, middlePosition, biomeColors);
@@ -281,14 +295,15 @@ export class LoopTrack {
       }
       if (Array.isArray(object.material)) {
         for (const material of object.material) {
-          if (material !== ROAD_MATERIAL && material !== MARKING_MATERIAL && material !== EDGE_MATERIAL) {
+          if (material !== ROAD_MATERIAL && material !== MARKING_MATERIAL && material !== EDGE_MATERIAL && material !== CENTER_LINE_MATERIAL) {
             material.dispose();
           }
         }
       } else if (
         object.material !== ROAD_MATERIAL &&
         object.material !== MARKING_MATERIAL &&
-        object.material !== EDGE_MATERIAL
+        object.material !== EDGE_MATERIAL &&
+        object.material !== CENTER_LINE_MATERIAL
       ) {
         object.material.dispose();
       }

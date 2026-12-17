@@ -3,9 +3,7 @@ import { EngineAudio, type EngineSoundMode } from './audio';
 import { Drivetrain } from './drivetrain';
 import {
   PLAYER_HEIGHT,
-  PLAYER_LENGTH,
   PLAYER_RIDE_HEIGHT,
-  PLAYER_WIDTH,
   PlayerCar,
   vehiclesOverlap,
 } from './player';
@@ -14,8 +12,10 @@ import { LoopTrack } from './track';
 import { type TrafficCar, TrafficManager } from './traffic';
 import { getControls, initializeUi, showMessage, updateClutchPedal, updateHud } from './ui';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
+import { BillboardManager } from './billboards';
+import { DEFAULT_SOUND_PROFILE } from './car-presets';
 
-const DEFAULT_STATS = { hp: 200, massKg: 1200, redline: 7000, finalDrive: 3.7, grip: 1 };
+const DEFAULT_STATS = { hp: 200, massKg: 1200, redline: 7000, gearing: 1, grip: 1, engineType: 'na' as const, abs: true };
 const container = document.getElementById('game');
 if (!container) throw new Error('Missing game container');
 
@@ -24,19 +24,26 @@ const track = new LoopTrack(world.scene);
 const drivetrain = new Drivetrain(DEFAULT_STATS);
 const player = new PlayerCar(world.scene, track, drivetrain);
 const traffic = new TrafficManager(world.scene, track);
+const billboards = new BillboardManager(world.scene);
 const audio = new EngineAudio();
+audio.setExhaustEventHandler((event, flameSize) => {
+  player.triggerExhaustFlames(event.intensity, flameSize);
+});
 
 let active = false;
 let started = false;
 let hoodView = false;
 let trafficDensity = 4;
+let oncomingDensity = 3;
 let lastGear = 0;
 let crashCount = 0;
 let passedCount = 0;
 let cameraShake = 0;
 let crashCooldown = 0;
 let lastFrame = performance.now();
+let slowFrameSamples = 0;
 const contacts = new Set<TrafficCar>();
+const passedOncoming = new Set<TrafficCar>();
 const CLIENT_ID_KEY = 'gearUpDownShiftClientId';
 const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -102,13 +109,18 @@ function startHeartbeats(): void {
 }
 
 function resetRun(seed: string): void {
+  audio.cancelExhaustEvents();
+  drivetrain.reset();
   track.reset(seed);
   player.reset();
   traffic.setDensity(trafficDensity, player.progress);
+  traffic.setOncomingDensity(oncomingDensity, player.progress);
+  void billboards.reset(track.seed, track);
   crashCount = 0;
   passedCount = 0;
   lastGear = 0;
   contacts.clear();
+  passedOncoming.clear();
   crashCooldown = 0;
 }
 
@@ -177,13 +189,26 @@ initializeUi(drivetrain, {
     player.steeringCapPercent = capPercent;
   },
   setEngineSound: (mode: EngineSoundMode) => audio.setEngineSoundMode(mode),
+  setExhaustIntensity: (value) => audio.setExhaustIntensity(value),
   trafficDensity: (value) => {
     trafficDensity = value;
     traffic.setDensity(value, player.progress);
   },
+  oncomingDensity: (value) => {
+    oncomingDensity = value;
+    traffic.setOncomingDensity(value, player.progress);
+  },
   clutchAssist: (enabled) => { drivetrain.clutchAssist = enabled; },
+  setAbs: (enabled) => { drivetrain.abs = enabled; },
+  setBillboards: (enabled) => billboards.setEnabled(enabled),
+  setVehicle: (preset, color) => {
+    player.setVehicle(preset, color);
+    audio.setVehicle(preset);
+  },
 });
 traffic.setDensity(trafficDensity);
+traffic.setOncomingDensity(oncomingDensity);
+void billboards.reset(track.seed, track);
 
 function updateCamera(dt: number): void {
   const playerPosition = player.mesh.position;
@@ -263,8 +288,8 @@ function checkTrafficCollisions(): void {
         z: player.z,
         centerY: player.mesh.position.y + PLAYER_HEIGHT / 2 - PLAYER_RIDE_HEIGHT,
         heading: player.heading,
-        length: PLAYER_LENGTH,
-        width: PLAYER_WIDTH,
+        length: player.length,
+        width: player.width,
         height: PLAYER_HEIGHT,
       },
       {
@@ -280,13 +305,25 @@ function checkTrafficCollisions(): void {
     currentContacts.add(car);
     if (contacts.has(car)) continue;
     if (crashCooldown > 0) continue;
-    drivetrain.crash(car.speed);
-    player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1);
-    audio.crash();
-    crashCount += 1;
-    cameraShake = 1.2;
-    crashCooldown = 1;
-    showMessage('CRASH! Speed reduced');
+    if (car.oncoming) {
+      const closingSpeed = drivetrain.speed + car.speed;
+      drivetrain.speed = Math.max(0, drivetrain.speed * 0.2);
+      drivetrain.notifyCrash();
+      player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1.5);
+      audio.crash();
+      crashCount += 1;
+      cameraShake = closingSpeed > 25 ? 3.5 : 2.2;
+      crashCooldown = 1.2;
+      showMessage('Head-on!');
+    } else {
+      drivetrain.crash(car.speed);
+      player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1);
+      audio.crash();
+      crashCount += 1;
+      cameraShake = 1.2;
+      crashCooldown = 1;
+      showMessage('CRASH! Speed reduced');
+    }
   }
   contacts.clear();
   for (const car of currentContacts) contacts.add(car);
@@ -295,6 +332,9 @@ function checkTrafficCollisions(): void {
 function frame(now: number): void {
   const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
+  if (dt * 1000 > 22) slowFrameSamples = Math.min(180, slowFrameSamples + 1);
+  else slowFrameSamples = Math.max(0, slowFrameSamples - 1);
+  billboards.setDensityScale(slowFrameSamples > 120 ? 0.5 : 1);
   const input = getControls();
   if (active) {
     crashCooldown = Math.max(0, crashCooldown - dt);
@@ -302,6 +342,7 @@ function frame(now: number): void {
     const originShift = track.updateWindow(player.progress);
     player.rebase(originShift);
     world.camera.position.sub(originShift);
+    billboards.update(player.progress, track);
     const gapsBefore = new Map<TrafficCar, number>();
     for (const car of traffic.cars) gapsBefore.set(car, track.signedGap(player.progress, car.distance));
     player.update(dt, input.steer, {
@@ -309,11 +350,24 @@ function frame(now: number): void {
       brake: input.brake ? 1 : 0,
       clutch,
     });
+    if (player.respawnedThisFrame) audio.cancelExhaustEvents();
+    const wrongWay = document.getElementById('wrong-way');
+    wrongWay?.classList.toggle('active', player.lateral < 0);
     if (drivetrain.gear !== lastGear) {
       audio.shift();
       lastGear = drivetrain.gear;
     }
     traffic.update(dt, player.progress);
+    for (const car of traffic.cars) {
+      if (!car.oncoming) continue;
+      const gap = Math.abs(track.signedGap(player.progress, car.distance));
+      if (gap < 60 && !passedOncoming.has(car)) {
+        passedOncoming.add(car);
+        audio.passBy();
+        if (gap < 25 && player.lateral < 0) audio.horn();
+      }
+      if (gap > 80) passedOncoming.delete(car);
+    }
     for (const car of traffic.cars) {
       const gapBefore = gapsBefore.get(car);
       if (gapBefore !== undefined && gapBefore > 0 && track.signedGap(player.progress, car.distance) <= 0) {
@@ -323,14 +377,22 @@ function frame(now: number): void {
     checkTrafficCollisions();
     audio.update({
       rpm: drivetrain.rpm,
+      redline: drivetrain.stats.redline,
+      cylinders: drivetrain.stats.preset?.cylinders ?? 4,
       throttle: input.throttle ? 1 : 0,
       speed: drivetrain.speed,
+      dt,
       stalled: drivetrain.stalled,
       revLimit: drivetrain.status === 'revlimit',
       wheelspin: drivetrain.status === 'wheelspin',
       skidding: player.skidding,
       braking: input.brake ? 1 : 0,
       offRoad: player.offRoad,
+      blowOff: drivetrain.blowOffEvent,
+      boost: drivetrain.boost,
+      exhaust: drivetrain.exhaust,
+      soundProfile: drivetrain.stats.preset?.sound ?? DEFAULT_SOUND_PROFILE,
+      transmission: drivetrain.transmissionKind,
     });
     if (drivetrain.events.length > 0) {
       showMessage(drivetrain.events.join(' · '));

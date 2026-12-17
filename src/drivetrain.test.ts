@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
+import { CAR_PRESETS, getCarPreset } from './car-presets';
 
 const stats = { hp: 200, massKg: 1200, redline: 7000, finalDrive: 3.7, grip: 1 };
 
 describe('Drivetrain', () => {
+  it('starts every preset in neutral and resets run state to neutral', () => {
+    for (const preset of CAR_PRESETS) {
+      const car = new Drivetrain({
+        hp: preset.peakPowerHp,
+        massKg: preset.massKg,
+        redline: preset.redline,
+        grip: preset.grip,
+        preset,
+      });
+      expect(car.gear).toBe(0);
+      car.gear = 3;
+      car.speed = 20;
+      car.reset();
+      expect(car.gear).toBe(0);
+      expect(car.speed).toBe(0);
+    }
+  });
+
   it('ramps the clutch pedal and preserves a quick tap', () => {
     const pedal = new ClutchPedal();
     pedal.setHeld(true, 0);
@@ -68,6 +87,21 @@ describe('Drivetrain', () => {
     expect(car.events).toContain('Grind! Hold the clutch to shift');
   });
 
+  it('exposes manual shift direction for cosmetic exhaust audio', () => {
+    const preset = getCarPreset('toyota-gr-supra-30');
+    if (!preset) throw new Error('Expected the Supra preset');
+    const car = new Drivetrain({
+      hp: preset.peakPowerHp,
+      massKg: preset.massKg,
+      redline: preset.redline,
+      grip: preset.grip,
+      preset,
+    });
+    expect(car.shift(1, true)).toBe(true);
+    car.update(1 / 60, { throttle: 0.6, brake: 0, clutch: 1 });
+    expect(car.exhaust.shiftEvent).toBe(1);
+  });
+
   it('keeps crash speed finite and nonnegative for invalid collision speeds', () => {
     const car = new Drivetrain(stats);
     car.speed = 8;
@@ -78,6 +112,28 @@ describe('Drivetrain', () => {
     car.crash(Number.NaN);
     expect(Number.isFinite(car.speed)).toBe(true);
     expect(car.speed).toBeGreaterThanOrEqual(0);
+  });
+
+  it('holds an automatic gear after a crash until the driver accelerates', () => {
+    const preset = getCarPreset('corvette-c8-z06');
+    if (!preset) throw new Error('Corvette preset is missing');
+    const car = new Drivetrain({
+      hp: preset.peakPowerHp,
+      massKg: preset.massKg,
+      redline: preset.redline,
+      grip: preset.grip,
+      preset,
+    });
+    car.gear = 5;
+    car.speed = 40 / 3.6;
+    car.crash(0);
+    for (let i = 0; i < 30; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    }
+    expect(car.gear).toBe(5);
+
+    car.update(1 / 60, { throttle: 0.4, brake: 0, clutch: 0 });
+    expect(car.gear).toBe(4);
   });
 
   it('pulls harder after a high-rpm clutch-in launch in second', () => {
@@ -131,6 +187,65 @@ describe('Drivetrain', () => {
     expect(level.speed).toBeGreaterThan(uphill.speed);
   });
 
+  it('drops 600 hp turbo RPM to idle with no throttle in neutral', () => {
+    const car = new Drivetrain({
+      hp: 600,
+      massKg: 1782,
+      redline: 9500,
+      gearing: 1,
+      grip: 1,
+      engineType: 'turbo',
+    });
+    car.rpm = 9500;
+    car.boost = 1;
+    for (let i = 0; i < 300; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 1 });
+    }
+    expect(car.rpm).toBeLessThan(1000);
+    expect(car.rpm).toBeGreaterThanOrEqual(850);
+    expect(car.boost).toBe(0);
+  });
+
+  it('drops 600 hp turbo RPM and boost with no throttle in gear', () => {
+    const car = new Drivetrain({
+      hp: 600,
+      massKg: 1782,
+      redline: 9500,
+      gearing: 1,
+      grip: 1,
+      engineType: 'turbo',
+    });
+    car.gear = 5;
+    car.speed = 100 / 3.6;
+    car.rpm = 9500;
+    car.boost = 1;
+    for (let i = 0; i < 300; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    }
+    expect(car.rpm).toBeLessThan(9500);
+    expect(car.boost).toBe(0);
+  });
+
+  it('decays wheelspin slip when torque comes off', () => {
+    const car = new Drivetrain({
+      hp: 600,
+      massKg: 1200,
+      redline: 9500,
+      gearing: 1,
+      grip: 1,
+      engineType: 'turbo',
+    });
+    car.gear = 1;
+    car.speed = 10;
+    car.rpm = 9000;
+    car.wheelSlipRatio = 0.5;
+    for (let i = 0; i < 120; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    }
+    expect(car.wheelSlipRatio).toBeLessThan(0.01);
+    expect(car.rpm).toBeLessThan(9000);
+  });
+
   it('keeps speed and engine speed finite during 60 seconds of random inputs', () => {
     const car = new Drivetrain(stats);
     let randomState = 0x1234abcd;
@@ -150,5 +265,49 @@ describe('Drivetrain', () => {
       }, (random() - 0.5) * 0.2);
       expect(Number.isFinite(car.speed) && Number.isFinite(car.rpm)).toBe(true);
     }
+  });
+
+  it('keeps an automatic preset near idle at zero throttle and shifts within its gear count', () => {
+    const preset = getCarPreset('bmw-m4-competition');
+    if (!preset) throw new Error('BMW preset is missing');
+    const car = new Drivetrain({
+      hp: preset.peakPowerHp,
+      massKg: preset.massKg,
+      redline: preset.redline,
+      grip: preset.grip,
+      preset,
+    });
+    expect(car.gear).toBe(0);
+    expect(car.shift(1, false)).toBe(true);
+    for (let i = 0; i < 180; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    }
+    expect(car.rpm).toBeLessThan(1500);
+    expect(car.boost).toBe(0);
+
+    for (let i = 0; i < 1800; i += 1) {
+      car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
+    }
+    expect(car.gear).toBeGreaterThan(1);
+    expect(car.gear).toBeLessThanOrEqual(preset.gearRatios.length);
+    expect(car.speed).toBeLessThanOrEqual((preset.speedLimiterKmh ?? Infinity) / 3.6 + 1);
+  });
+
+  it('uses the preset tire radius, final drive, and full variable gear range', () => {
+    const preset = getCarPreset('corvette-c8-z06');
+    if (!preset) throw new Error('Corvette preset is missing');
+    const car = new Drivetrain({
+      hp: preset.peakPowerHp,
+      massKg: preset.massKg,
+      redline: preset.redline,
+      grip: preset.grip,
+      preset,
+    });
+    const expected = preset.gearRatios[7] * preset.finalDrive;
+    expect(car.gearCount).toBe(8);
+    expect(car.overallRatio(8)).toBeCloseTo(expected);
+    expect(car.overallRatio(9)).toBe(0);
+    expect(car.wheelRadiusM).toBeGreaterThan(0.3);
+    expect(car.wheelRadiusM).toBeLessThan(0.4);
   });
 });

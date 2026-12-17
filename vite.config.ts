@@ -16,6 +16,12 @@ export default defineConfig({
   ],
   build: {
     rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/three/examples/')) return 'three-addons';
+          if (id.includes('/node_modules/three/')) return 'three';
+        },
+      },
       input: {
         game: resolve(process.cwd(), 'index.html'),
         dev: resolve(process.cwd(), 'dev/index.html'),

@@ -5,6 +5,7 @@ import {
   ProceduralRoad,
   ROAD_SAMPLE_SPACING,
 } from './road';
+import { LANE_OFFSETS, ONCOMING_LANE_OFFSETS, SAME_DIRECTION_LANE_OFFSETS } from './track';
 
 describe('ProceduralRoad', () => {
   it('creates an identical centerline from a replay seed', () => {
@@ -55,5 +56,11 @@ describe('ProceduralRoad', () => {
       Number.isFinite(sample.grade),
     );
     expect(finite).toBe(true);
+  });
+
+  it('uses mirrored four-lane offsets', () => {
+    expect(LANE_OFFSETS).toEqual([-1.8, -5.4, 1.8, 5.4]);
+    expect(ONCOMING_LANE_OFFSETS).toEqual([-1.8, -5.4]);
+    expect(SAME_DIRECTION_LANE_OFFSETS).toEqual([1.8, 5.4]);
   });
 });

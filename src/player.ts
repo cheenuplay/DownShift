@@ -1,15 +1,23 @@
 // Right-handed world: +Y is up, heading 0 faces -Z, and positive yaw turns left.
 import * as THREE from 'three';
-import { type DriveInput, Drivetrain, IDLE_RPM } from './drivetrain';
+import { type DriveInput, Drivetrain } from './drivetrain';
 import { MAX_ROAD_CURVATURE } from './road';
-import { LANE_OFFSETS, LoopTrack, ROAD_HALF_WIDTH } from './track';
+import { LoopTrack, ROAD_HALF_WIDTH, SAME_DIRECTION_LANE_OFFSETS } from './track';
 import { createPlayerModel, VEHICLE_RIDE_HEIGHT } from './vehicles';
+import {
+  setBrakeLights,
+  setCarWheels,
+  disposeModelResources,
+  setModelPaint,
+} from './car-models';
+import { loadOptionalCarModel } from './car-glb-loader';
+import { steeringTimeConstant } from './vehicle-dynamics';
+import type { CarSpec } from './car-presets';
 
 const WHEELBASE = 2.6;
 const MAX_STEER_ANGLE_LOW_SPEED = 0.52;
 const MAX_STEER_ANGLE_HIGH_SPEED = 0.2;
 const MAX_STEER_SPEED = 40;
-const STEER_INPUT_RESPONSE = 24;
 const STEER_RETURN_RESPONSE = 12;
 const MIN_STEERING_GRIP_SCALE = 0.35;
 const MAX_ROAD_STEER_ANGLE = Math.atan(WHEELBASE * MAX_ROAD_CURVATURE);
@@ -17,7 +25,6 @@ export const PLAYER_LENGTH = 4.4;
 export const PLAYER_WIDTH = 1.9;
 export const PLAYER_HEIGHT = 1.55;
 export const PLAYER_RIDE_HEIGHT = VEHICLE_RIDE_HEIGHT;
-const OFF_ROAD_MARGIN = ROAD_HALF_WIDTH - PLAYER_WIDTH / 2;
 const RESPAWN_DISTANCE = ROAD_HALF_WIDTH + 8;
 const RESPAWN_DELAY = 3;
 const OFF_ROAD_GRIP = 0.38;
@@ -114,10 +121,10 @@ function wrapAngle(angle: number): number {
 }
 
 export class PlayerCar {
-  readonly mesh = createPlayerModel();
+  mesh: THREE.Group;
   readonly drivetrain: Drivetrain;
   progress = 0;
-  lateral = LANE_OFFSETS[1];
+  lateral = SAME_DIRECTION_LANE_OFFSETS[0];
   distance = 0;
   x = 0;
   z = 0;
@@ -132,11 +139,94 @@ export class PlayerCar {
   steeringCapPercent = 90;
   private smoothedSteer = 0;
   private offRoadTime = 0;
+  private vehicleSpec: CarSpec | null = null;
+  private vehicleVersion = 0;
+  private paintColor = 0xe4a544;
+  private wheelSpinAngle = 0;
+  private readonly smokeMeshes: THREE.Mesh[] = [];
+  private readonly smokeLives = new Float32Array(20);
+  private readonly smokeMaxLives = new Float32Array(20);
+  private smokeCursor = 0;
+  private smokeSpawnTime = 0;
+  private readonly flameMeshes: THREE.Mesh[] = [];
+  private readonly flameLives = new Float32Array(8);
+  private readonly flameMaxLives = new Float32Array(8);
+  private flameCursor = 0;
 
   constructor(private readonly scene: THREE.Scene, private readonly track: LoopTrack, drivetrain: Drivetrain) {
     this.drivetrain = drivetrain;
+    this.mesh = createPlayerModel();
     this.scene.add(this.mesh);
+    this.createSmokePool();
+    this.refreshFlamePool();
     this.reset();
+  }
+
+  get length(): number { return this.vehicleSpec?.lengthM ?? PLAYER_LENGTH; }
+  get width(): number { return this.vehicleSpec?.widthM ?? PLAYER_WIDTH; }
+
+  setVehicle(spec: CarSpec | null, color = spec?.color ?? this.paintColor): void {
+    const version = ++this.vehicleVersion;
+    this.vehicleSpec = spec;
+    this.paintColor = color;
+    this.disposeMesh(this.mesh);
+    this.mesh = createPlayerModel(spec ?? undefined, color);
+    this.scene.add(this.mesh);
+    this.smokeMeshes.length = 0;
+    this.smokeLives.fill(0);
+    this.smokeMaxLives.fill(0);
+    this.createSmokePool();
+    this.refreshFlamePool();
+    this.place();
+    if (spec) {
+      void loadOptionalCarModel(spec).then((customModel) => {
+        if (!customModel) return;
+        if (version !== this.vehicleVersion || this.vehicleSpec?.id !== spec.id) {
+          this.disposeMesh(customModel);
+          return;
+        }
+        this.disposeMesh(this.mesh);
+        this.mesh = customModel;
+        setModelPaint(this.mesh, this.paintColor);
+        this.scene.add(this.mesh);
+        this.smokeMeshes.length = 0;
+        this.smokeLives.fill(0);
+        this.smokeMaxLives.fill(0);
+        this.smokeCursor = 0;
+        this.createSmokePool();
+        this.refreshFlamePool();
+        this.place();
+      });
+    }
+  }
+
+  setPaintColor(color: number): void {
+    this.paintColor = color;
+    setModelPaint(this.mesh, color);
+  }
+
+  triggerExhaustFlames(intensity: number, flameSize: number): void {
+    if (flameSize <= 0 || intensity <= 0 || this.flameMeshes.length === 0) return;
+    const count = Math.min(8, Math.max(1, Math.ceil(intensity * 4)));
+    for (let index = 0; index < count; index += 1) {
+      const poolIndex = this.flameCursor;
+      this.flameCursor = (this.flameCursor + 1) % this.flameMeshes.length;
+      const mesh = this.flameMeshes[poolIndex];
+      if (!mesh) continue;
+      const life = 0.06 + Math.random() * 0.06;
+      this.flameLives[poolIndex] = life;
+      this.flameMaxLives[poolIndex] = life;
+      const scale = 0.25 + THREE.MathUtils.clamp(intensity * flameSize, 0, 1) * 0.9;
+      mesh.scale.setScalar(scale);
+      mesh.visible = true;
+    }
+  }
+
+  cancelCosmeticEffects(): void {
+    this.flameLives.fill(0);
+    for (const flame of this.flameMeshes) flame.visible = false;
+    this.smokeLives.fill(0);
+    for (const smoke of this.smokeMeshes) smoke.visible = false;
   }
 
   get forward(): THREE.Vector3 {
@@ -152,13 +242,17 @@ export class PlayerCar {
     this.respawnedThisFrame = false;
     const road = this.track.sample(this.progress, this.lateral);
     const surfaceGrip = this.offRoad ? OFF_ROAD_GRIP : 1;
+    const previousSpeed = this.drivetrain.speed;
     this.drivetrain.update(dt, input, road.pitch, surfaceGrip, this.offRoad ? 4 : 1);
 
     const speed = this.drivetrain.speed;
     const steeringTarget = THREE.MathUtils.clamp(steer, -1, 1)
       * (this.invertSteering ? -1 : 1)
       * THREE.MathUtils.clamp(this.steeringSensitivity, 0.5, 2);
-    const ramp = steeringTarget === 0 ? STEER_RETURN_RESPONSE : STEER_INPUT_RESPONSE;
+    const yawTau = steeringTimeConstant(this.drivetrain.stats.massKg);
+    const ramp = steeringTarget === 0
+      ? STEER_RETURN_RESPONSE
+      : Math.max(6, 1 / yawTau);
     this.smoothedSteer += (steeringTarget - this.smoothedSteer) * (1 - Math.exp(-ramp * dt));
     const physicalSteerLimit = maxSteerAngle(speed);
     const roadSteerLimit = Math.atan(
@@ -175,6 +269,7 @@ export class PlayerCar {
     );
     const requestedYawRate = (speed / WHEELBASE) * Math.tan(steerAngle);
     const lateralAcceleration = Math.abs(requestedYawRate * speed);
+    this.drivetrain.lateralAcceleration = lateralAcceleration;
     const gripLimit = this.drivetrain.stats.grip * surfaceGrip * 9.81;
     const gripScale = lateralAcceleration > gripLimit && lateralAcceleration > 0
       ? Math.max(MIN_STEERING_GRIP_SCALE, gripLimit / lateralAcceleration)
@@ -195,7 +290,7 @@ export class PlayerCar {
     const nearest = this.track.nearestPoint(this.x, this.z, this.progress, 100);
     this.progress = nearest.distance;
     this.lateral = nearest.lateral;
-    this.offRoad = Math.abs(this.lateral) > OFF_ROAD_MARGIN;
+    this.offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - this.width / 2;
     this.offRoadTime = this.offRoad ? this.offRoadTime + dt : 0;
     this.distance += speed * dt;
 
@@ -206,6 +301,7 @@ export class PlayerCar {
     const pitchTarget = this.track.sample(this.progress, this.lateral).pitch;
     this.pitch += (pitchTarget - this.pitch) * (1 - Math.exp(-6 * dt));
     this.place();
+    this.updateVisuals(dt, input, previousSpeed, steer);
   }
 
   rebase(shift: THREE.Vector3): void {
@@ -230,7 +326,7 @@ export class PlayerCar {
 
   reset(): void {
     this.progress = 0;
-    this.lateral = LANE_OFFSETS[1];
+    this.lateral = SAME_DIRECTION_LANE_OFFSETS[0];
     this.distance = 0;
     this.offRoadTime = 0;
     this.offRoad = false;
@@ -242,34 +338,45 @@ export class PlayerCar {
     this.heading = 0;
     this.pitch = 0;
     this.drivetrain.speed = 0;
-    this.drivetrain.rpm = IDLE_RPM;
-    this.drivetrain.gear = 0;
+    this.drivetrain.rpm = this.drivetrain.idleRpm;
+    this.drivetrain.gear = this.drivetrain.transmissionKind === 'manual' ? 0 : 1;
     this.drivetrain.stalled = false;
     this.drivetrain.shiftTimer = 0;
+    this.drivetrain.shiftCutTimer = 0;
+    this.drivetrain.wheelSlipRatio = 0;
     this.drivetrain.status = 'ok';
     this.drivetrain.slipRpm = 0;
+    this.drivetrain.boost = 0;
+    this.drivetrain.blowOff = false;
+    this.drivetrain.blowOffEvent = false;
+    this.drivetrain.resetExhaustState();
     this.drivetrain.events.length = 0;
-    this.snapToRoad(LANE_OFFSETS[1]);
+    this.snapToRoad(SAME_DIRECTION_LANE_OFFSETS[0]);
   }
 
   private respawn(): void {
     this.drivetrain.speed = 0;
-    this.drivetrain.rpm = IDLE_RPM;
-    this.drivetrain.gear = 0;
+    this.drivetrain.rpm = this.drivetrain.idleRpm;
+    this.drivetrain.gear = this.drivetrain.transmissionKind === 'manual' ? 0 : 1;
     this.drivetrain.stalled = false;
     this.drivetrain.shiftTimer = 0;
+    this.drivetrain.shiftCutTimer = 0;
+    this.drivetrain.boost = 0;
+    this.drivetrain.blowOff = false;
+    this.drivetrain.blowOffEvent = false;
+    this.drivetrain.resetExhaustState();
     this.smoothedSteer = 0;
     this.offRoadTime = 0;
     this.respawnedThisFrame = true;
     this.drivetrain.events.push('RESPAWNED TO ROAD');
-    this.snapToRoad(LANE_OFFSETS[1]);
+    this.snapToRoad(SAME_DIRECTION_LANE_OFFSETS[0]);
   }
 
   private projectToRoad(): void {
     const nearest = this.track.nearestPoint(this.x, this.z, this.progress, 100);
     this.progress = nearest.distance;
     this.lateral = nearest.lateral;
-    this.offRoad = Math.abs(this.lateral) > OFF_ROAD_MARGIN;
+    this.offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - this.width / 2;
   }
 
   private snapToRoad(lateral: number): void {
@@ -292,5 +399,112 @@ export class PlayerCar {
     const up = forward.clone().cross(right).normalize();
     const orientation = new THREE.Matrix4().makeBasis(right, up, forward);
     this.mesh.quaternion.setFromRotationMatrix(orientation);
+  }
+
+  private updateVisuals(dt: number, input: DriveInput, previousSpeed: number, steer: number): void {
+    const speed = this.drivetrain.speed;
+    this.wheelSpinAngle += speed / Math.max(0.1, this.drivetrain.wheelRadiusM) * dt;
+    setCarWheels(this.mesh, this.wheelSpinAngle, steer * 0.32);
+    setBrakeLights(this.mesh, input.brake > 0.05);
+
+    const body = this.mesh.getObjectByName('bodyMotion');
+    if (body) {
+      const acceleration = dt > 0 ? (speed - previousSpeed) / dt : 0;
+      const pitchTarget = THREE.MathUtils.clamp(-acceleration * 0.0025, -0.055, 0.055);
+      const rollTarget = THREE.MathUtils.clamp(-steer * speed * speed * 0.000035, -0.065, 0.065);
+      const blend = 1 - Math.exp(-8 * dt);
+      body.rotation.x += (pitchTarget - body.rotation.x) * blend;
+      body.rotation.z += (rollTarget - body.rotation.z) * blend;
+    }
+
+    for (let index = 0; index < this.flameMeshes.length; index += 1) {
+      const life = Math.max(0, (this.flameLives[index] ?? 0) - dt);
+      this.flameLives[index] = life;
+      const mesh = this.flameMeshes[index];
+      if (mesh) mesh.visible = life > 0;
+    }
+
+    const smokeActive = this.drivetrain.status === 'wheelspin' ||
+      this.drivetrain.status === 'lockup' ||
+      this.skidding;
+    if (smokeActive) {
+      this.smokeSpawnTime -= dt;
+      while (this.smokeSpawnTime <= 0) {
+        this.spawnSmoke();
+        this.smokeSpawnTime += 0.085;
+      }
+    } else {
+      this.smokeSpawnTime = 0;
+    }
+    for (let index = 0; index < this.smokeMeshes.length; index += 1) {
+      const life = Math.max(0, (this.smokeLives[index] ?? 0) - dt);
+      this.smokeLives[index] = life;
+      const mesh = this.smokeMeshes[index];
+      if (!mesh) continue;
+      mesh.visible = life > 0;
+      if (life <= 0) continue;
+      const maxLife = Math.max(0.001, this.smokeMaxLives[index] ?? 0.45);
+      const fade = life / maxLife;
+      const material = mesh.material;
+      if (material instanceof THREE.MeshBasicMaterial) material.opacity = fade * 0.22;
+      const size = 0.65 + (1 - fade) * 1.15;
+      mesh.scale.set(size, size, 1);
+      mesh.position.y += dt * 0.18;
+    }
+  }
+
+  private spawnSmoke(): void {
+    const poolIndex = this.smokeCursor;
+    this.smokeCursor = (this.smokeCursor + 1) % this.smokeMeshes.length;
+    const mesh = this.smokeMeshes[poolIndex];
+    if (!mesh) return;
+    const spec = this.vehicleSpec;
+    const rearOffset = spec ? spec.wheelbaseM / 2 : 1.3;
+    const side = poolIndex % 2 === 0 ? -1 : 1;
+    const track = spec ? spec.rearTrackM : 1.55;
+    mesh.position.set(side * track * 0.45, -VEHICLE_RIDE_HEIGHT + 0.12, -rearOffset);
+    mesh.visible = true;
+    this.smokeLives[poolIndex] = 0.45;
+    this.smokeMaxLives[poolIndex] = 0.45;
+  }
+
+  private createSmokePool(): void {
+    const pool = new THREE.Group();
+    pool.name = 'tire-smoke-pool';
+    const geometry = new THREE.CircleGeometry(0.18, 7);
+    for (let index = 0; index < 20; index += 1) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xb9c0bc,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const smoke = new THREE.Mesh(geometry, material);
+      smoke.name = `tire_smoke_${index}`;
+      smoke.rotation.x = -Math.PI / 2;
+      smoke.visible = false;
+      pool.add(smoke);
+      this.smokeMeshes.push(smoke);
+    }
+    this.mesh.add(pool);
+  }
+
+  private refreshFlamePool(): void {
+    this.flameMeshes.length = 0;
+    this.flameLives.fill(0);
+    this.flameMaxLives.fill(0);
+    for (let index = 1; index <= 8; index += 1) {
+      const flame = this.mesh.getObjectByName(`flame_${index}`);
+      if (!(flame instanceof THREE.Mesh)) continue;
+      flame.visible = false;
+      this.flameMeshes.push(flame);
+    }
+    this.flameCursor = 0;
+  }
+
+  private disposeMesh(root: THREE.Group): void {
+    this.scene.remove(root);
+    disposeModelResources(root);
   }
 }

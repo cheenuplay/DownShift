@@ -1,0 +1,12 @@
+[
+  { "text": "GEAR UP: DOWNSHIFT", "bg": "#c3e263", "fg": "#152018" },
+  { "text": "REV MATCH CAFE", "bg": "#d97945", "fg": "#fff4dc" },
+  { "text": "MAX GRIP TYRES", "bg": "#334b61", "fg": "#e8eddf" },
+  { "text": "NEXT EXIT: NOWHERE", "bg": "#1b2521", "fg": "#e7a448" },
+  { "text": "SHIFT FAST", "bg": "#7b9b55", "fg": "#102016" },
+  { "text": "APEX AUTOMOTIVE", "bg": "#6b6078", "fg": "#fff4df" },
+  { "text": "REDLINE LUBE", "bg": "#9d4238", "fg": "#fff1d6" },
+  { "text": "MIDNIGHT PARTS", "bg": "#26313b", "fg": "#f0c66f" },
+  { "text": "NO BRAKES CLUB", "bg": "#d1c78e", "fg": "#20231d" },
+  { "text": "RALLY TEA STOP", "bg": "#a05f3d", "fg": "#fbefd2" }
+]

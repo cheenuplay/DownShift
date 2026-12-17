@@ -9,7 +9,7 @@ export interface GameScene {
 
 export function createScene(container: HTMLElement): GameScene {
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0xc9d9d4, 170, 520);
+  scene.fog = new THREE.Fog(0xc9d9d4, 170, 650);
 
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(900, 24, 12),

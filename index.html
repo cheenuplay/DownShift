@@ -15,23 +15,84 @@
         <h1>GEAR <span>UP</span><br />DownShift</h1>
         <p class="intro">Find the bite point. Match your revs. Keep it between the lines.</p>
         <label class="seed-row">Road seed <span>Leave empty for a new road</span><input id="road-seed" type="text" autocomplete="off" placeholder="Random on start" /></label>
-        <div class="settings-grid">
-          <label>Power <output id="power-value">200 hp</output><input id="power" type="range" min="80" max="600" value="200" /></label>
-          <label>Weight <output id="weight-value">1200 kg</output><input id="weight" type="range" min="800" max="2200" value="1200" /></label>
-          <label>Redline <output id="redline-value">7000 rpm</output><input id="redline" type="range" min="5500" max="9500" step="100" value="7000" /></label>
-          <label>Final drive <output id="final-drive-value">3.7</output><input id="final-drive" type="range" min="2.6" max="4.8" step="0.1" value="3.7" /></label>
-          <label>Tire grip <output id="grip-value">1.0</output><input id="grip" type="range" min="0.7" max="1.3" step="0.1" value="1.0" /></label>
-          <label>Traffic density <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
-          <label>Clutch release <output id="clutch-release-value">0.30 s</output><input id="clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
+        <label class="vehicle-select-row">Vehicle
+          <select id="vehicle-select">
+            <option value="custom">Custom build</option>
+            <option value="corvette-c8-z06">Corvette C8 Z06 (2023)</option>
+            <option value="bmw-m4-competition">BMW M4 Competition (G82, RWD)</option>
+            <option value="toyota-gr-supra-30">Toyota GR Supra 3.0 (A90, 6MT)</option>
+            <option value="mustang-ecoboost-hpp">Ford Mustang EcoBoost High Performance (6MT)</option>
+          </select>
+        </label>
+        <div class="paint-controls">
+          <span>Paint</span>
+          <div id="paint-swatches" class="paint-swatches" aria-label="Paint swatches"></div>
+          <label>Custom color <input id="custom-paint" type="color" value="#e4a544" /></label>
         </div>
-        <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist</label>
-        <div class="panel-actions">
+        <div class="setup-layout">
+          <div class="setup-controls">
+            <details class="menu-section" open>
+              <summary>Car</summary>
+              <div id="custom-controls" class="settings-grid">
+                <label class="custom-setting">Power <output id="power-value">200 hp</output><input id="power" type="range" min="80" max="800" value="200" /></label>
+                <label class="custom-setting">Weight <output id="weight-value">1200 kg</output><input id="weight" type="range" min="800" max="2200" value="1200" /></label>
+                <label class="custom-setting">Redline <output id="redline-value">7000 rpm</output><input id="redline" type="range" min="5500" max="10000" step="100" value="7000" /></label>
+                <label class="custom-setting">Gearing <output id="gearing-value">1.00x</output><input id="gearing" type="range" min="0.75" max="1.25" step="0.01" value="1" /></label>
+                <label class="custom-setting">Tire grip <output id="grip-value">1.0</output><input id="grip" type="range" min="0.7" max="1.3" step="0.1" value="1.0" /></label>
+              </div>
+            </details>
+            <details class="menu-section">
+              <summary>Engine</summary>
+              <div class="settings-grid">
+                <label id="custom-engine-setting" class="select-setting">Engine <select id="engine-type"><option value="na">Naturally aspirated</option><option value="turbo">Turbo</option></select></label>
+                <label>Clutch release <output id="clutch-release-value">0.30 s</output><input id="clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
+                <label>Exhaust effects <output id="setup-exhaust-intensity-value">100%</output><input id="setup-exhaust-intensity" type="range" min="0" max="1.6" step="0.1" value="1" /></label>
+              </div>
+              <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist</label>
+            </details>
+            <details class="menu-section">
+              <summary>Traffic and road</summary>
+              <div class="settings-grid">
+                <label>Traffic density <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
+                <label>Oncoming traffic <output id="oncoming-density-value">3</output><input id="oncoming-density" type="range" min="0" max="10" value="3" /></label>
+              </div>
+            </details>
+          </div>
+          <aside class="setup-insights">
+            <section id="preset-card" class="preset-card hidden" aria-live="polite">
+              <h3 id="preset-name"></h3>
+              <p id="preset-specs"></p>
+              <p id="preset-benchmarks"></p>
+              <details>
+                <summary>Data sources and estimates</summary>
+                <ul id="preset-sources"></ul>
+              </details>
+              <button id="copy-preset" class="secondary" type="button">Copy to custom</button>
+              <p>Copies power, mass, redline, and grip only. Custom builds use six derived gears and do not inherit preset gearing or transmission tuning.</p>
+            </section>
+            <div id="gear-speed-table" class="gear-speed-table"></div>
+            <section id="car-summary" class="car-summary" aria-live="polite">
+              <h3>Car summary</h3>
+              <div class="summary-grid">
+                <span>0-60 mph <b id="summary-0060">--</b></span>
+                <span>0-100 <b id="summary-0100">--</b></span>
+                <span>Top speed <b id="summary-top">--</b></span>
+                <span>1st max <b id="summary-first">--</b></span>
+                <span>Power/weight <b id="summary-pw">--</b></span>
+                <span>100-0 <b id="summary-braking">--</b></span>
+                <span>Max lateral <b id="summary-lateral">--</b></span>
+              </div>
+            </section>
+          </aside>
+        </div>
+        <div class="panel-actions sticky-start">
           <button id="start" class="primary">Start in neutral</button>
         </div>
         <p class="setup-help">W / ↑ gas · S / ↓ brake · A / D steer · Space clutch · Q / E shift</p>
       </section>
     </main>
     <aside id="hud" aria-live="polite">
+      <div id="vehicle-name" class="vehicle-name">Custom build</div>
       <div class="hud-top">
         <div class="readout"><span class="label">SPEED</span><strong><span id="speed">0</span><small> km/h</small></strong></div>
         <div class="readout gear-readout"><span class="label">GEAR</span><strong id="gear">N</strong></div>
@@ -43,6 +104,7 @@
         <span>DIST <b id="distance">0.0</b> m</span><span>PASS <b id="passed">0</b></span>
       </div>
       <div id="message" role="status"></div>
+      <div id="wrong-way" class="wrong-way">WRONG WAY LANE</div>
       <button id="pause" class="menu-button pause-button">Pause</button>
       <button id="menu" class="menu-button">Menu</button>
       <p class="key-hints">C camera · M mute</p>
@@ -74,20 +136,33 @@
       <section id="settings-panel" class="panel settings-panel hidden">
         <p class="eyebrow">GAME SETTINGS</p>
         <h2>Settings</h2>
-        <div class="settings-grid audio-settings">
-          <label>Master <output id="master-volume-value">80%</output><input id="master-volume" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
-          <label>Engine <output id="engine-volume-value">75%</output><input id="engine-volume" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
-          <label>Effects <output id="effects-volume-value">70%</output><input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
-          <label class="select-setting">Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
-          <label class="select-setting">Engine sound <select id="engine-sound"><option value="realistic">Realistic samples</option><option value="classic">Classic oscillator</option></select></label>
-          <label>Clutch release <output id="pause-clutch-release-value">0.30 s</output><input id="pause-clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
-          <label>Steering sensitivity <output id="steering-sensitivity-value">1.0x</output><input id="steering-sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
-          <label>Steering cap <output id="steering-cap-value">90%</output><input id="steering-cap" type="range" min="35" max="90" step="1" value="90" /></label>
-        </div>
-        <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" checked /> Limit steering to road curve</label>
-        <label class="check-row settings-check"><input id="invert-steering" type="checkbox" /> Invert steering</label>
-        <h3>Key bindings <span>Click a field, then press a key</span></h3>
-        <div class="binding-grid">
+        <details class="menu-section" open>
+          <summary>Audio and display</summary>
+          <div class="settings-grid audio-settings">
+            <label>Master <output id="master-volume-value">80%</output><input id="master-volume" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
+            <label>Engine <output id="engine-volume-value">75%</output><input id="engine-volume" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
+            <label>Effects <output id="effects-volume-value">70%</output><input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
+            <label class="select-setting">Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
+          </div>
+        </details>
+        <details class="menu-section">
+          <summary>Engine and driving</summary>
+          <div class="settings-grid audio-settings">
+            <label class="select-setting">Engine sound <select id="engine-sound"><option value="realistic">Realistic samples</option><option value="classic">Classic oscillator</option></select></label>
+            <label>Clutch release <output id="pause-clutch-release-value">0.30 s</output><input id="pause-clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
+            <label>Exhaust effects <output id="pause-exhaust-intensity-value">100%</output><input id="pause-exhaust-intensity" type="range" min="0" max="1.6" step="0.1" value="1" /></label>
+            <label>Steering sensitivity <output id="steering-sensitivity-value">1.0x</output><input id="steering-sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
+            <label>Steering cap <output id="steering-cap-value">90%</output><input id="steering-cap" type="range" min="35" max="90" step="1" value="90" /></label>
+          </div>
+          <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" checked /> Limit steering to road curve</label>
+          <label class="check-row settings-check"><input id="invert-steering" type="checkbox" /> Invert steering</label>
+          <label class="check-row settings-check"><input id="abs-enabled" type="checkbox" checked /> ABS</label>
+          <label class="check-row settings-check"><input id="billboards-enabled" type="checkbox" checked /> Billboards</label>
+        </details>
+        <details class="menu-section">
+          <summary>Key bindings</summary>
+          <p class="setup-help">Click a field, then press a key</p>
+          <div class="binding-grid">
           <label>Throttle<input data-bind="throttle" readonly /></label>
           <label>Brake<input data-bind="brake" readonly /></label>
           <label>Steer left<input data-bind="steerLeft" readonly /></label>
@@ -98,8 +173,11 @@
           <label>Camera<input data-bind="camera" readonly /></label>
           <label>Mute<input data-bind="mute" readonly /></label>
           <label>Pause<input data-bind="pause" readonly /></label>
+          </div>
+        </details>
+        <div class="settings-actions">
+          <button id="settings-back" class="secondary">Back</button>
         </div>
-        <button id="settings-back" class="secondary">Back</button>
       </section>
     </div>
     <script type="module" src="/src/main.ts"></script>

@@ -2,6 +2,20 @@ import { type CarStats, Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
 import { type EngineSoundMode } from './audio';
 import { steeringFromButtons } from './player';
+import {
+  CAR_PRESETS,
+  CUSTOM_VEHICLE_ID,
+  getCarPreset,
+  type CarSpec,
+  type CarSpecFields,
+} from './car-presets';
+import {
+  type HeadlessSummary,
+  calculateCarSummary,
+  calculatePresetSummary,
+  gearSpeedAtRedline,
+  presetGearSpeedAtRedline,
+} from './vehicle-dynamics';
 
 type BindingAction =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'clutch'
@@ -9,6 +23,9 @@ type BindingAction =
 type CameraMode = 'chase' | 'hood';
 type VolumeChannel = 'master' | 'engine' | 'effects';
 const SETTINGS_STORAGE_KEY = 'gearUpDownShiftSettings';
+const VEHICLE_STORAGE_KEY = 'gearUpDownShiftVehicle';
+const PAINT_STORAGE_KEY = 'gearUpDownShiftPaints';
+const CUSTOM_PAINT_SWATCHES = [0xe4a544, 0xf2eee3, 0x202329, 0x2868a8, 0xaa2635, 0x879a90] as const;
 
 interface SavedSettings {
   invertSteering: boolean;
@@ -16,6 +33,9 @@ interface SavedSettings {
   steeringCapEnabled: boolean;
   steeringCapPercent: number;
   engineSound: EngineSoundMode;
+  exhaustIntensity: number;
+  abs: boolean;
+  billboards: boolean;
 }
 
 const savedSettings: SavedSettings = {
@@ -24,6 +44,9 @@ const savedSettings: SavedSettings = {
   steeringCapEnabled: true,
   steeringCapPercent: 90,
   engineSound: 'realistic',
+  exhaustIntensity: 1,
+  abs: true,
+  billboards: true,
 };
 
 const DEFAULT_KEY_BINDINGS: Record<BindingAction, string[]> = {
@@ -97,6 +120,16 @@ function loadSettings(): void {
     if (values.engineSound === 'realistic' || values.engineSound === 'classic') {
       savedSettings.engineSound = values.engineSound;
     }
+    if (
+      typeof values.exhaustIntensity === 'number' &&
+      Number.isFinite(values.exhaustIntensity) &&
+      values.exhaustIntensity >= 0 &&
+      values.exhaustIntensity <= 1.6
+    ) {
+      savedSettings.exhaustIntensity = values.exhaustIntensity;
+    }
+    if (typeof values.abs === 'boolean') savedSettings.abs = values.abs;
+    if (typeof values.billboards === 'boolean') savedSettings.billboards = values.billboards;
   } catch (error) {
     console.error('Unable to load saved settings:', error);
   }
@@ -115,6 +148,37 @@ function saveBindings(): void {
     localStorage.setItem('gearUpDownShiftKeys', JSON.stringify(KEY_BINDINGS));
   } catch (error) {
     console.error('Unable to save key bindings:', error);
+  }
+}
+
+function loadPaintColors(): Record<string, number> {
+  try {
+    const saved = localStorage.getItem(PAINT_STORAGE_KEY);
+    if (!saved) return {};
+    const parsed: unknown = JSON.parse(saved);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const colors: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        (key === 'custom' || /^[a-z0-9-]+$/.test(key)) &&
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= 0xffffff
+      ) colors[key] = value;
+    }
+    return colors;
+  } catch (error) {
+    console.error('Unable to load saved paint colors:', error);
+    return {};
+  }
+}
+
+function savePaintColors(colors: Record<string, number>): void {
+  try {
+    localStorage.setItem(PAINT_STORAGE_KEY, JSON.stringify(colors));
+  } catch (error) {
+    console.error('Unable to save paint colors:', error);
   }
 }
 
@@ -153,8 +217,13 @@ export interface UiActions {
     capPercent: number,
   ): void;
   setEngineSound(mode: EngineSoundMode): void;
+  setExhaustIntensity(value: number): void;
   trafficDensity(value: number): void;
+  oncomingDensity(value: number): void;
   clutchAssist(enabled: boolean): void;
+  setAbs(enabled: boolean): void;
+  setBillboards(enabled: boolean): void;
+  setVehicle(preset: CarSpec | null, color: number): void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -216,6 +285,14 @@ export function initializeUi(
   const setup = $('setup');
   const menu = $('menu');
   const seed = $('road-seed') as HTMLInputElement;
+  const vehicleSelect = $('vehicle-select') as HTMLSelectElement;
+  const paintSwatches = $('paint-swatches');
+  const customPaint = $('custom-paint') as HTMLInputElement;
+  const savedPaintColors = loadPaintColors();
+  const customControls = $('custom-controls');
+  const customEngineSetting = $('custom-engine-setting');
+  const presetCard = $('preset-card');
+  const presetSources = $('preset-sources');
   const pauseOverlay = $('pause-overlay');
   const pauseMenuPanel = $('pause-menu-panel');
   const settingsPanel = $('settings-panel');
@@ -227,6 +304,16 @@ export function initializeUi(
   const steeringCap = $('steering-cap') as HTMLInputElement;
   const steeringCapOutput = $('steering-cap-value');
   const engineSound = $('engine-sound') as HTMLSelectElement;
+  const exhaustInputs = [
+    $('setup-exhaust-intensity') as HTMLInputElement,
+    $('pause-exhaust-intensity') as HTMLInputElement,
+  ];
+  const exhaustOutputs = [
+    $('setup-exhaust-intensity-value'),
+    $('pause-exhaust-intensity-value'),
+  ];
+  const absEnabled = $('abs-enabled') as HTMLInputElement;
+  const billboardsEnabled = $('billboards-enabled') as HTMLInputElement;
   const releaseInputs = [
     $('clutch-release') as HTMLInputElement,
     $('pause-clutch-release') as HTMLInputElement,
@@ -255,6 +342,7 @@ export function initializeUi(
     if (!inputEnabled) return;
     inputEnabled = false;
     clearControls();
+    $('touch-controls').classList.remove('active');
     pauseMenuPanel.classList.remove('hidden');
     settingsPanel.classList.add('hidden');
     pauseOverlay.classList.remove('hidden');
@@ -264,6 +352,7 @@ export function initializeUi(
   const closePause = (): void => {
     pauseOverlay.classList.add('hidden');
     inputEnabled = true;
+    $('touch-controls').classList.add('active');
     pauseMessageTimer(false);
     actions.resume();
   };
@@ -282,45 +371,228 @@ export function initializeUi(
     hp: $('power') as HTMLInputElement,
     massKg: $('weight') as HTMLInputElement,
     redline: $('redline') as HTMLInputElement,
-    finalDrive: $('final-drive') as HTMLInputElement,
+    gearing: $('gearing') as HTMLInputElement,
     grip: $('grip') as HTMLInputElement,
   };
+  const engineType = $('engine-type') as HTMLSelectElement;
+  const copyPreset = $('copy-preset') as HTMLButtonElement;
+  const selectedVehicleId = (): string => vehicleSelect.value;
+  const paintKey = (preset: CarSpec | null): string => preset?.id ?? 'custom';
+  const currentPaint = (preset: CarSpec | null): number =>
+    savedPaintColors[paintKey(preset)] ?? preset?.color ?? CUSTOM_PAINT_SWATCHES[0];
+  const renderPaintOptions = (preset: CarSpec | null): number => {
+    const color = currentPaint(preset);
+    const swatches = preset?.paintSwatches ?? CUSTOM_PAINT_SWATCHES;
+    paintSwatches.replaceChildren();
+    swatches.forEach((swatch, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'paint-swatch';
+      button.dataset.paint = swatch.toString(16).padStart(6, '0');
+      button.style.backgroundColor = `#${button.dataset.paint}`;
+      button.setAttribute('aria-label', `Paint swatch ${index + 1}`);
+      button.setAttribute('aria-pressed', String(swatch === color));
+      paintSwatches.append(button);
+    });
+    customPaint.value = `#${color.toString(16).padStart(6, '0')}`;
+    return color;
+  };
+  vehicleSelect.replaceChildren();
+  const customOption = document.createElement('option');
+  customOption.value = CUSTOM_VEHICLE_ID;
+  customOption.textContent = 'Custom build';
+  vehicleSelect.append(customOption);
+  for (const preset of CAR_PRESETS) {
+    const option = document.createElement('option');
+    option.value = preset.id;
+    option.textContent = preset.name;
+    vehicleSelect.append(option);
+  }
+  try {
+    const savedVehicle = localStorage.getItem(VEHICLE_STORAGE_KEY);
+    if (
+      savedVehicle !== null &&
+      (savedVehicle === CUSTOM_VEHICLE_ID || getCarPreset(savedVehicle) !== undefined)
+    ) {
+      vehicleSelect.value = savedVehicle;
+    }
+  } catch (error) {
+    console.error('Unable to load saved vehicle:', error);
+  }
   const outputs: Record<keyof typeof statsInput, HTMLElement> = {
     hp: $('power-value'),
     massKg: $('weight-value'),
     redline: $('redline-value'),
-    finalDrive: $('final-drive-value'),
+    gearing: $('gearing-value'),
     grip: $('grip-value'),
   };
   const outputText: Record<keyof typeof statsInput, (value: number) => string> = {
     hp: (value) => `${value} hp`,
     massKg: (value) => `${value} kg`,
     redline: (value) => `${value} rpm`,
-    finalDrive: (value) => value.toFixed(1),
+    gearing: (value) => `${value.toFixed(2)}x`,
     grip: (value) => value.toFixed(1),
   };
+  let summaryTimer = 0;
+  let lastModelId: string | null | undefined;
+  let lastPaintColor: number | undefined;
 
-  const readStats = (): CarStats => ({
-    hp: Number(statsInput.hp.value),
-    massKg: Number(statsInput.massKg.value),
-    redline: Number(statsInput.redline.value),
-    finalDrive: Number(statsInput.finalDrive.value),
-    grip: Number(statsInput.grip.value),
-  });
+  const readStats = (): CarStats => {
+    const preset = getCarPreset(selectedVehicleId());
+    if (preset) {
+      return {
+        hp: preset.peakPowerHp,
+        massKg: preset.massKg,
+        redline: preset.redline,
+        grip: preset.grip,
+        engineType: preset.aspiration,
+        preset,
+      };
+    }
+    return {
+      hp: Number(statsInput.hp.value),
+      massKg: Number(statsInput.massKg.value),
+      redline: Number(statsInput.redline.value),
+      gearing: Number(statsInput.gearing.value),
+      grip: Number(statsInput.grip.value),
+      engineType: engineType.value === 'turbo' ? 'turbo' : 'na',
+    };
+  };
+  const renderPresetCard = (preset: CarSpec): void => {
+    $('preset-name').textContent = preset.name;
+    $('preset-specs').textContent =
+      `${preset.engineDesc} · ${preset.peakPowerHp} hp @ ${preset.peakPowerRpm.toLocaleString()} rpm · ` +
+      `${preset.peakTorqueNm} Nm · ${preset.massKg.toLocaleString()} kg · ${preset.transmission.kind.toUpperCase()} · RWD`;
+    const references = [
+      preset.benchmarks.zeroTo60Mph === undefined ? '' : `0-60 mph ${preset.benchmarks.zeroTo60Mph.toFixed(1)} s`,
+      preset.benchmarks.zeroTo100Kmh === undefined ? '' : `0-100 km/h ${preset.benchmarks.zeroTo100Kmh.toFixed(1)} s`,
+      preset.benchmarks.topSpeedKmh === undefined ? '' : `top speed ${preset.benchmarks.topSpeedKmh} km/h`,
+    ].filter(Boolean);
+    $('preset-benchmarks').textContent = `Published / estimated references: ${references.join(' · ') || 'None specified'}`;
+    presetSources.replaceChildren();
+    for (const field of Object.keys(preset.sourceNotes) as (keyof CarSpecFields)[]) {
+      const note = preset.sourceNotes[field];
+      const item = document.createElement('li');
+      item.textContent = `${note.source.toUpperCase()} · ${field}: ${note.note}`;
+      presetSources.append(item);
+    }
+  };
   const updateStats = (): void => {
     const stats = readStats();
-    for (const key of Object.keys(statsInput) as (keyof typeof statsInput)[]) {
-      outputs[key].textContent = outputText[key](stats[key]);
+    const preset = stats.preset ?? null;
+    const paintColor = renderPaintOptions(preset);
+    const custom = preset === null;
+    customControls.hidden = !custom;
+    customEngineSetting.hidden = !custom;
+    presetCard.hidden = !preset;
+    copyPreset.disabled = !preset;
+    if (preset) {
+      renderPresetCard(preset);
+    } else {
+      for (const key of Object.keys(statsInput) as (keyof typeof statsInput)[]) {
+        const value = stats[key];
+        if (typeof value === 'number') outputs[key].textContent = outputText[key](value);
+      }
     }
     drivetrain.setStats(stats);
+    if (lastModelId !== (preset?.id ?? null) || lastPaintColor !== paintColor) {
+      actions.setVehicle(preset, paintColor);
+      lastModelId = preset?.id ?? null;
+      lastPaintColor = paintColor;
+    }
+    $('vehicle-name').textContent = preset?.name ?? 'Custom build';
+    const gearSpeeds = preset
+      ? preset.gearRatios.map((_, index) => presetGearSpeedAtRedline(preset, index + 1))
+      : [1, 2, 3, 4, 5, 6].map((gear) => gearSpeedAtRedline(gear, stats.gearing ?? 1));
+    $('gear-speed-table').textContent = gearSpeeds
+      .map((speed, index) => {
+        const gear = index + 1;
+        const ratioValue = preset?.gearRatios[index] ?? drivetrain.overallRatio(gear);
+        const ordinal = gear === 1 ? 'st' : gear === 2 ? 'nd' : gear === 3 ? 'rd' : 'th';
+        return `${gear}${ordinal} ${ratioValue.toFixed(2)}:1 · ${Math.round(speed)} km/h`;
+      })
+      .join(' · ');
+    window.clearTimeout(summaryTimer);
+    summaryTimer = window.setTimeout(() => {
+      let summary: HeadlessSummary;
+      let summaryZeroTo60: number | null = null;
+      if (preset) {
+        const presetSummary = calculatePresetSummary(preset);
+        summary = presetSummary;
+        summaryZeroTo60 = presetSummary.zeroTo60MphSeconds;
+      } else {
+        summary = calculateCarSummary(stats);
+      }
+      $('summary-0060').textContent = summaryZeroTo60 === null
+        ? (preset?.benchmarks.zeroTo60Mph === undefined ? '—' : `${preset.benchmarks.zeroTo60Mph.toFixed(1)} s ref`)
+        : `${summaryZeroTo60.toFixed(1)} s`;
+      $('summary-0100').textContent = `${summary.zeroTo100Seconds.toFixed(1)} s`;
+      $('summary-top').textContent = `${Math.round(summary.topSpeedKmh)} km/h`;
+      $('summary-first').textContent = `${Math.round(summary.firstGearRedlineKmh)} km/h`;
+      $('summary-pw').textContent = `${summary.powerToWeight.toFixed(0)} hp/t`;
+      $('summary-braking').textContent = `${summary.braking100To0Metres.toFixed(1)} m`;
+      $('summary-lateral').textContent = `${summary.maxLateralG.toFixed(2)} g`;
+    }, 150);
   };
+  vehicleSelect.addEventListener('change', () => {
+    try {
+      localStorage.setItem(VEHICLE_STORAGE_KEY, selectedVehicleId());
+    } catch (error) {
+      console.error('Unable to save selected vehicle:', error);
+    }
+    updateStats();
+    $('start').textContent = 'Start in neutral';
+  });
+  paintSwatches.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const swatch = event.target.closest<HTMLButtonElement>('[data-paint]');
+    if (!swatch?.dataset.paint) return;
+    const color = Number.parseInt(swatch.dataset.paint, 16);
+    if (!Number.isInteger(color)) return;
+    savedPaintColors[paintKey(getCarPreset(selectedVehicleId()) ?? null)] = color;
+    savePaintColors(savedPaintColors);
+    updateStats();
+  });
+  customPaint.addEventListener('input', () => {
+    const color = Number.parseInt(customPaint.value.slice(1), 16);
+    if (!Number.isInteger(color)) return;
+    savedPaintColors[paintKey(getCarPreset(selectedVehicleId()) ?? null)] = color;
+    savePaintColors(savedPaintColors);
+    updateStats();
+  });
+  copyPreset.addEventListener('click', () => {
+    const preset = getCarPreset(selectedVehicleId());
+    if (!preset) return;
+    statsInput.hp.value = Math.min(Number(statsInput.hp.max), preset.peakPowerHp).toString();
+    statsInput.massKg.value = preset.massKg.toString();
+    statsInput.redline.value = preset.redline.toString();
+    statsInput.gearing.value = '1';
+    statsInput.grip.value = preset.grip.toString();
+    engineType.value = preset.aspiration;
+    vehicleSelect.value = CUSTOM_VEHICLE_ID;
+    try {
+      localStorage.setItem(VEHICLE_STORAGE_KEY, CUSTOM_VEHICLE_ID);
+    } catch (error) {
+      console.error('Unable to save selected vehicle:', error);
+    }
+    updateStats();
+  });
   for (const input of Object.values(statsInput)) input.addEventListener('input', updateStats);
+  engineType.addEventListener('change', updateStats);
+  updateStats();
+  $('start').textContent = 'Start in neutral';
 
   const density = $('density') as HTMLInputElement;
   const densityOutput = $('density-value');
   density.addEventListener('input', () => {
     densityOutput.textContent = density.value;
     actions.trafficDensity(Number(density.value));
+  });
+  const oncoming = $('oncoming-density') as HTMLInputElement;
+  const oncomingOutput = $('oncoming-density-value');
+  oncoming.addEventListener('input', () => {
+    oncomingOutput.textContent = oncoming.value;
+    actions.oncomingDensity(Number(oncoming.value));
   });
   const assist = $('assist') as HTMLInputElement;
   assist.addEventListener('change', () => {
@@ -351,6 +623,7 @@ export function initializeUi(
   $('restart-game').addEventListener('click', () => {
     pauseOverlay.classList.add('hidden');
     inputEnabled = true;
+    $('touch-controls').classList.add('active');
     clearControls();
     pauseMessageTimer(false);
     actions.restart();
@@ -384,6 +657,15 @@ export function initializeUi(
   steeringCap.disabled = !savedSettings.steeringCapEnabled;
   steeringCapOutput.textContent = `${savedSettings.steeringCapPercent}%`;
   engineSound.value = savedSettings.engineSound;
+  for (let index = 0; index < exhaustInputs.length; index += 1) {
+    const input = exhaustInputs[index];
+    const output = exhaustOutputs[index];
+    if (!input || !output) continue;
+    input.value = savedSettings.exhaustIntensity.toString();
+    output.textContent = `${Math.round(savedSettings.exhaustIntensity * 100)}%`;
+  }
+  absEnabled.checked = savedSettings.abs;
+  billboardsEnabled.checked = savedSettings.billboards;
   const updateSteeringSettings = (): void => {
     savedSettings.invertSteering = steeringInvert.checked;
     savedSettings.steeringSensitivity = Number(steeringSensitivity.value);
@@ -404,10 +686,39 @@ export function initializeUi(
   steeringSensitivity.addEventListener('input', updateSteeringSettings);
   steeringCapEnabled.addEventListener('change', updateSteeringSettings);
   steeringCap.addEventListener('input', updateSteeringSettings);
+  const updateExhaustIntensity = (value: string): void => {
+    savedSettings.exhaustIntensity = Math.max(0, Math.min(1.6, Number(value)));
+    for (let index = 0; index < exhaustInputs.length; index += 1) {
+      const input = exhaustInputs[index];
+      const output = exhaustOutputs[index];
+      if (!input || !output) continue;
+      input.value = savedSettings.exhaustIntensity.toString();
+      output.textContent = `${Math.round(savedSettings.exhaustIntensity * 100)}%`;
+    }
+    saveSettings();
+    actions.setExhaustIntensity(savedSettings.exhaustIntensity);
+  };
+  for (const input of exhaustInputs) {
+    input.addEventListener('input', () => updateExhaustIntensity(input.value));
+  }
   engineSound.addEventListener('change', () => {
     savedSettings.engineSound = engineSound.value === 'classic' ? 'classic' : 'realistic';
     saveSettings();
     actions.setEngineSound(savedSettings.engineSound);
+    drivetrain.abs = savedSettings.abs;
+    actions.setAbs(savedSettings.abs);
+    actions.setBillboards(savedSettings.billboards);
+  });
+  absEnabled.addEventListener('change', () => {
+    savedSettings.abs = absEnabled.checked;
+    drivetrain.abs = savedSettings.abs;
+    saveSettings();
+    actions.setAbs(savedSettings.abs);
+  });
+  billboardsEnabled.addEventListener('change', () => {
+    savedSettings.billboards = billboardsEnabled.checked;
+    saveSettings();
+    actions.setBillboards(savedSettings.billboards);
   });
   actions.setSteeringSettings(
     savedSettings.invertSteering,
@@ -454,6 +765,10 @@ export function initializeUi(
     const key = normalizeKey(event.key);
     const action = actionForKey(key);
     if (!action) return;
+    if (!inputEnabled) {
+      if (action === 'pause' && !event.repeat) openPause();
+      return;
+    }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(key)) event.preventDefault();
     if (action === 'pause') {
       if (inputEnabled && !event.repeat) openPause();
@@ -489,6 +804,7 @@ export function initializeUi(
     const control = button.dataset.control;
     const action = button.dataset.action;
     button.addEventListener('pointerdown', (event) => {
+      if (!inputEnabled) return;
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
       if (action === 'pause') {
