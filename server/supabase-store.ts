@@ -2,11 +2,16 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   type BanDuration,
   type BanRecord,
+  type CreateFeedbackInput,
+  type FeedbackKind,
+  type FeedbackRecord,
+  type FeedbackStatus,
   type HeartbeatRecord,
   type RateLimitRecord,
   type RecentSeed,
   type SeedStats,
   type SeedStore,
+  type UpdateFeedbackInput,
 } from './store.js';
 import { SupabaseCallError, MissingConfigurationError, errorMessage } from './api-errors.js';
 import { rateLimitPolicyForKey } from './rate-limit-policy.js';
@@ -25,6 +30,19 @@ interface SupabaseHeartbeatRow {
   seed: string | null;
   first_seen: string;
   last_seen: string;
+}
+
+interface SupabaseFeedbackRow {
+  id: number;
+  kind: string;
+  message: string;
+  ip_v4: string | null;
+  client_id: string | null;
+  vehicle_id: string | null;
+  map_code: string | null;
+  tags: string[] | null;
+  status: string;
+  created_at: string;
 }
 
 type SupabaseResult<T> = {
@@ -90,6 +108,28 @@ function mapHeartbeat(row: SupabaseHeartbeatRow): HeartbeatRecord {
     seed: row.seed,
     firstSeen: timestampValue(row.first_seen, 'heartbeat first_seen'),
     lastSeen: timestampValue(row.last_seen, 'heartbeat last_seen'),
+  };
+}
+
+function mapFeedback(row: SupabaseFeedbackRow): FeedbackRecord {
+  const kind: FeedbackKind = row.kind === 'bug' || row.kind === 'idea' ? row.kind : 'feedback';
+  const status: FeedbackStatus = row.status === 'reviewed' || row.status === 'resolved'
+    ? row.status
+    : 'open';
+  const tags = Array.isArray(row.tags)
+    ? row.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+    : [];
+  return {
+    id: numberValue(row.id, 'feedback id'),
+    kind,
+    message: row.message,
+    ipV4: row.ip_v4,
+    clientId: row.client_id,
+    vehicleId: row.vehicle_id,
+    mapCode: row.map_code,
+    tags,
+    status,
+    createdAt: timestampValue(row.created_at, 'feedback timestamp'),
   };
 }
 
@@ -219,6 +259,9 @@ export class SupabaseSeedStore implements SeedStore {
         seeds24h: numberValue(stats.seeds_24h, '24-hour seeds'),
         unknownIpSeeds: numberValue(stats.unknown_ip_seeds, 'unknown-IP seeds'),
         activeBans: numberValue(stats.active_bans, 'active bans'),
+        openFeedback: stats.open_feedback === undefined || stats.open_feedback === null
+          ? 0
+          : numberValue(stats.open_feedback, 'open feedback'),
         activeWindowSeconds,
         recent: requiredRows(seedRows, 'seed_log').map(mapSeed),
       };
@@ -339,5 +382,51 @@ export class SupabaseSeedStore implements SeedStore {
         windowSeconds: policy.windowSeconds,
       };
     }));
+  }
+
+  async insertFeedback(input: CreateFeedbackInput): Promise<void> {
+    await this.run('insert feedback', () => this.client()
+      .from('feedback')
+      .insert({
+        kind: input.kind,
+        message: input.message,
+        ip_v4: input.ipV4,
+        client_id: input.clientId,
+        vehicle_id: input.vehicleId,
+        map_code: input.mapCode,
+        created_at: new Date(input.createdAt).toISOString(),
+      }));
+  }
+
+  async getFeedback(limit: number): Promise<FeedbackRecord[]> {
+    const rows = await this.run('select feedback', () => this.client()
+      .from('feedback')
+      .select('id,kind,message,ip_v4,client_id,vehicle_id,map_code,tags,status,created_at')
+      .order('created_at', { ascending: false })
+      .limit(limit));
+    return mapResponse('map feedback response', () => requiredRows(rows, 'feedback').map(mapFeedback));
+  }
+
+  async updateFeedback(id: number, input: UpdateFeedbackInput): Promise<FeedbackRecord> {
+    const patch: { tags?: string[]; status?: string } = {};
+    if (input.tags !== undefined) patch.tags = input.tags;
+    if (input.status !== undefined) patch.status = input.status;
+    const row = await this.run('update feedback', () => this.client()
+      .from('feedback')
+      .update(patch)
+      .eq('id', id)
+      .select('id,kind,message,ip_v4,client_id,vehicle_id,map_code,tags,status,created_at')
+      .single());
+    return mapResponse('map update feedback response', () => {
+      if (!row) throw new Error('Supabase response has no updated feedback row');
+      return mapFeedback(row);
+    });
+  }
+
+  async deleteFeedback(id: number): Promise<void> {
+    await this.run('delete feedback', () => this.client()
+      .from('feedback')
+      .delete()
+      .eq('id', id));
   }
 }

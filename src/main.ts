@@ -7,20 +7,59 @@ import {
   PlayerCar,
   vehiclesOverlap,
 } from './player';
-import { createScene } from './scene';
-import { LoopTrack } from './track';
+import { createScene, updateWorldLighting, createHeadlightRig, updateHeadlightRig } from './scene';
+import { LoopTrack, setNightLights, setRoadRoughness } from './track';
 import { type TrafficCar, TrafficManager } from './traffic';
-import { getControls, initializeUi, showMessage, updateClutchPedal, updateHud } from './ui';
+import {
+  getControls,
+  initializeUi,
+  showMessage,
+  updateClutchPedal,
+  updateHud,
+  updateMinimap,
+  type UiActions,
+} from './ui';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { BillboardManager } from './billboards';
 import { DEFAULT_SOUND_PROFILE } from './car-presets';
+import {
+  DEFAULT_MAP_SETTINGS,
+  MAP_PRESETS,
+  mapGenerationSeed,
+  type MapSettings,
+  weatherGripMultiplier,
+} from './map-settings';
+import { decodeMapCode, encodeMapCode, parseMapUrlParam } from './map-code';
+import { timeOfDayLighting } from './time-of-day';
+import { WeatherManager } from './weather';
 
 const DEFAULT_STATS = { hp: 200, massKg: 1200, redline: 7000, gearing: 1, grip: 1, engineType: 'na' as const, abs: true };
+const MAP_STORAGE_KEY = 'gearUpDownShiftMapSettings';
+let mapSettings = loadMapSettings();
+
+const urlParams = new URLSearchParams(window.location.search);
+const urlMap = parseMapUrlParam(urlParams);
+if (urlMap) {
+  mapSettings = { ...mapSettings, ...urlMap, seed: urlMap.seed || mapSettings.seed };
+}
+
+let lightingHour = mapSettings.hour;
+let weatherManager: WeatherManager | null = null;
+let headlightRig: ReturnType<typeof createHeadlightRig> | null = null;
+
 const container = document.getElementById('game');
 if (!container) throw new Error('Missing game container');
 
 const world = createScene(container);
-const track = new LoopTrack(world.scene);
+const track = new LoopTrack(
+  world.scene,
+  mapSettings.seed,
+  mapSettings.curviness,
+  mapSettings.hilliness,
+  fixedBiomeFor(mapSettings),
+  mapSettings.quality,
+  mapSettings.sceneryDensity,
+);
 const drivetrain = new Drivetrain(DEFAULT_STATS);
 const player = new PlayerCar(world.scene, track, drivetrain);
 const traffic = new TrafficManager(world.scene, track);
@@ -30,6 +69,131 @@ audio.setExhaustEventHandler((event, flameSize) => {
   player.triggerExhaustFlames(event.intensity, flameSize);
 });
 
+weatherManager = new WeatherManager(world.scene, mapSettings.quality);
+weatherManager.setWeather(mapSettings.weather, 0);
+headlightRig = createHeadlightRig(mapSettings.quality);
+world.scene.add(headlightRig.cone);
+world.scene.add(headlightRig.patch);
+if (headlightRig.spotLight) {
+  world.scene.add(headlightRig.spotLight);
+  world.scene.add(headlightRig.spotLight.target);
+}
+if (headlightRig.spotLightRight) {
+  world.scene.add(headlightRig.spotLightRight);
+  world.scene.add(headlightRig.spotLightRight.target);
+}
+
+function loadMapSettings(): MapSettings {
+  try {
+    const saved = localStorage.getItem(MAP_STORAGE_KEY);
+    if (!saved) return { ...DEFAULT_MAP_SETTINGS };
+    const parsed: unknown = JSON.parse(saved);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ...DEFAULT_MAP_SETTINGS };
+    }
+    const values = parsed as Record<string, unknown>;
+    const settings: MapSettings = { ...DEFAULT_MAP_SETTINGS };
+    if (typeof values.seed === 'string') settings.seed = values.seed;
+    if (
+      values.mapSource === 'preset' &&
+      typeof values.presetName === 'string' &&
+      MAP_PRESETS.some((preset) => preset.label === values.presetName)
+    ) {
+      settings.mapSource = 'preset';
+      settings.presetName = values.presetName;
+    }
+    if (values.biome === 'mixed' || values.biome === 'forest' || values.biome === 'desert' || values.biome === 'snow' || values.biome === 'autumn') {
+      settings.biome = values.biome;
+    }
+    if (values.timeOfDay === 'dawn' || values.timeOfDay === 'day' || values.timeOfDay === 'sunset' || values.timeOfDay === 'night') {
+      settings.timeOfDay = values.timeOfDay;
+    }
+    if (typeof values.hour === 'number' && Number.isFinite(values.hour) && values.hour >= 0 && values.hour <= 24) {
+      settings.hour = values.hour;
+    }
+    if (typeof values.timePasses === 'boolean') settings.timePasses = values.timePasses;
+    if (
+      values.weather === 'clear' || values.weather === 'cloudy' || values.weather === 'rain'
+      || values.weather === 'heavy-rain' || values.weather === 'fog' || values.weather === 'snowfall'
+    ) {
+      settings.weather = values.weather;
+    }
+    if (
+      typeof values.curviness === 'number' && Number.isFinite(values.curviness)
+      && values.curviness >= 0 && values.curviness <= 10
+    ) {
+      settings.curviness = values.curviness;
+    }
+    if (
+      typeof values.hilliness === 'number' && Number.isFinite(values.hilliness)
+      && values.hilliness >= 0 && values.hilliness <= 10
+    ) {
+      settings.hilliness = values.hilliness;
+    }
+    if (values.sceneryDensity === 'low' || values.sceneryDensity === 'medium' || values.sceneryDensity === 'high') {
+      settings.sceneryDensity = values.sceneryDensity;
+    }
+    if (typeof values.weatherAffectsGrip === 'boolean') settings.weatherAffectsGrip = values.weatherAffectsGrip;
+    if (values.quality === 'fast' || values.quality === 'medium' || values.quality === 'high') {
+      settings.quality = values.quality;
+    }
+    return settings;
+  } catch {
+    return { ...DEFAULT_MAP_SETTINGS };
+  }
+}
+
+function saveMapSettings(settings: MapSettings): void {
+  try {
+    localStorage.setItem(MAP_STORAGE_KEY, JSON.stringify(settings));
+  } catch (error) {
+    console.error('Unable to save map settings:', error);
+  }
+}
+
+function fixedBiomeFor(settings: MapSettings): Exclude<MapSettings['biome'], 'mixed'> | null {
+  return settings.biome === 'mixed' ? null : settings.biome;
+}
+
+function applyMapSettingsToWorld(next: MapSettings): void {
+  const worldChanged =
+    next.biome !== mapSettings.biome ||
+    next.curviness !== mapSettings.curviness ||
+    next.hilliness !== mapSettings.hilliness ||
+    next.quality !== mapSettings.quality ||
+    next.sceneryDensity !== mapSettings.sceneryDensity ||
+    next.seed !== mapSettings.seed ||
+    next.mapSource !== mapSettings.mapSource ||
+    next.presetName !== mapSettings.presetName;
+  mapSettings = next;
+  saveMapSettings(mapSettings);
+  const fixed = fixedBiomeFor(mapSettings);
+  track.configure(
+    mapSettings.curviness,
+    mapSettings.hilliness,
+    fixed,
+    mapSettings.quality,
+    mapSettings.sceneryDensity,
+  );
+  if (!started && worldChanged) {
+    track.reset(mapGenerationSeed(mapSettings) || track.seed);
+    player.reset();
+    void billboards.reset(track.seed, track);
+  }
+  const grip = weatherGripMultiplier(mapSettings.weather, mapSettings.weatherAffectsGrip);
+  gripMultiplierValue = grip;
+  player.setWeatherGrip(grip);
+  const weatherActive = mapSettings.weather === 'rain' || mapSettings.weather === 'heavy-rain' || mapSettings.weather === 'snowfall';
+  if (weatherManager) {
+    weatherManager.setQuality(mapSettings.quality);
+    weatherManager.setWeather(mapSettings.weather, weatherActive ? 1 : 0);
+  }
+  setRoadRoughness(mapSettings.weather === 'rain' || mapSettings.weather === 'heavy-rain' ? 0.36 : 0.9);
+  audio.setWeatherAmbience(mapSettings.weather, weatherActive ? 1 : 0);
+  lightingHour = mapSettings.hour;
+  void actions.updateRoutePreview?.();
+}
+
 let active = false;
 let started = false;
 let hoodView = false;
@@ -38,6 +202,10 @@ let oncomingDensity = 3;
 let lastGear = 0;
 let crashCount = 0;
 let passedCount = 0;
+let topSpeedKmh = 0;
+let cleanStreak = 0;
+let showcaseAngle = 0.65;
+let elapsedTime = 0;
 let cameraShake = 0;
 let crashCooldown = 0;
 let lastFrame = performance.now();
@@ -118,6 +286,8 @@ function resetRun(seed: string): void {
   void billboards.reset(track.seed, track);
   crashCount = 0;
   passedCount = 0;
+  topSpeedKmh = 0;
+  cleanStreak = 0;
   lastGear = 0;
   contacts.clear();
   passedOncoming.clear();
@@ -139,15 +309,27 @@ function resumeGame(): void {
   audio.resume().catch((error: unknown) => console.error('Unable to resume engine audio:', error));
 }
 
-initializeUi(drivetrain, {
+let gripMultiplierValue = 1;
+
+const actions: UiActions = {
   start: (seed) => {
     if (remotelyBanned) {
       showMessage('ACCESS BLOCKED BY SERVER');
       return track.seed;
     }
-    const isNewSeed = seed.trim().length === 0;
-    resetRun(seed);
-    if (isNewSeed) {
+    const inputSeed = seed.trim();
+    const presetMode = mapSettings.mapSource === 'preset' && mapSettings.presetName !== null;
+    const isNewSeed = !presetMode && inputSeed.length === 0 && mapSettings.seed.trim().length === 0;
+    const runSeed = presetMode
+      ? mapGenerationSeed(mapSettings)
+      : inputSeed || mapSettings.seed;
+    if (!presetMode && inputSeed.length > 0 && runSeed !== mapSettings.seed) {
+      applyMapSettingsToWorld({ ...mapSettings, seed: runSeed });
+    } else {
+      applyMapSettingsToWorld(mapSettings);
+    }
+    resetRun(runSeed);
+    if (presetMode || isNewSeed) {
       void fetch('/api/seed', {
         method: 'POST',
         body: JSON.stringify({ seed: track.seed }),
@@ -181,6 +363,7 @@ initializeUi(drivetrain, {
   },
   setCameraMode: (mode) => { hoodView = mode === 'hood'; },
   toggleMute: () => { showMessage(audio.toggleMute() ? 'AUDIO MUTED' : 'AUDIO ON'); },
+  toggleEngine: (clutch) => drivetrain.toggleEngine(clutch),
   setVolume: (channel, value) => audio.setVolume(channel, value),
   setSteeringSettings: (invert, sensitivity, capEnabled, capPercent) => {
     player.invertSteering = invert;
@@ -205,7 +388,51 @@ initializeUi(drivetrain, {
     player.setVehicle(preset, color);
     audio.setVehicle(preset);
   },
-});
+  getMapSettings: () => ({ ...mapSettings }),
+  updateMapSettings: (partial) => {
+    applyMapSettingsToWorld({ ...mapSettings, ...partial });
+  },
+  applyMapCode: (code) => {
+    const result = decodeMapCode(code);
+    if (!result.ok) {
+      showMessage(result.error);
+      return false;
+    }
+    applyMapSettingsToWorld(result.settings);
+    showMessage('Map settings applied');
+    return true;
+  },
+  getGripMultiplier: () => gripMultiplierValue,
+  updateRoutePreview: () => {},
+  submitFeedback: async (kind, message) => {
+    try {
+      const response = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind,
+          message,
+          clientId,
+          vehicleId: drivetrain.stats.preset?.id ?? 'custom',
+          mapCode: encodeMapCode(mapSettings),
+        }),
+      });
+      if (response.status === 204 || response.ok) {
+        return { ok: true, message: 'Report sent — thank you!' };
+      }
+      if (response.status === 403) {
+        return { ok: false, message: 'This network is blocked from submitting reports.' };
+      }
+      if (response.status === 429) {
+        return { ok: false, message: 'Too many reports sent recently. Please try again shortly.' };
+      }
+      return { ok: false, message: 'Unable to send report right now.' };
+    } catch {
+      return { ok: false, message: 'Network error — could not reach the server.' };
+    }
+  },
+};
+initializeUi(drivetrain, actions);
 traffic.setDensity(trafficDensity);
 traffic.setOncomingDensity(oncomingDensity);
 void billboards.reset(track.seed, track);
@@ -236,19 +463,63 @@ function updateCamera(dt: number): void {
   const forward = player.forward;
   const target = playerPosition.clone();
   const desired = new THREE.Vector3();
-  if (hoodView) {
-    desired.copy(playerPosition).addScaledVector(forward, 2.5);
-    desired.y += 1.35;
-    target.addScaledVector(forward, 15);
-    target.y += 0.9;
-  } else {
-    desired.copy(playerPosition).addScaledVector(forward, -10.5);
-    desired.y += 5.2 + Math.min(player.drivetrain.speed * 0.025, 1.2);
-    target.addScaledVector(forward, 7);
+  if (!started) {
+    // Live 3D garage showcase orbit framing the car in the open center gap!
+    showcaseAngle += dt * 0.22;
+    const radius = 6.2;
+    desired.set(
+      playerPosition.x + Math.sin(showcaseAngle) * radius,
+      playerPosition.y + 1.85,
+      playerPosition.z + Math.cos(showcaseAngle) * radius,
+    );
+    target.set(playerPosition.x - 0.35, playerPosition.y + 0.58, playerPosition.z);
+    world.camera.fov += (48 - world.camera.fov) * (1 - Math.exp(-4 * Math.max(0.016, dt)));
+    world.camera.updateProjectionMatrix();
+    world.camera.position.copy(desired);
+    world.camera.lookAt(target);
+    world.updateEnvironment(world.camera.position);
+    return;
   }
+
+  // Dynamic speed FOV (62° → 76° chase, 66° → 78° hood)
+  const absKmh = Math.abs(player.drivetrain.kmh);
+  const targetFov = hoodView
+    ? 66 + Math.min(12, absKmh * 0.05)
+    : 62 + Math.min(14, absKmh * 0.055);
+  if (Math.abs(world.camera.fov - targetFov) > 0.05) {
+    world.camera.fov += (targetFov - world.camera.fov) * (1 - Math.exp(-5 * Math.max(0, dt)));
+    world.camera.updateProjectionMatrix();
+  }
+
+  if (hoodView) {
+    // True locked Hood Cam seated cleanly above the windshield edge looking down the hood!
+    desired.copy(playerPosition).addScaledVector(forward, 0.55);
+    desired.y += 1.14;
+    target.copy(playerPosition).addScaledVector(forward, 42);
+    target.y += 0.62;
+    if (cameraShake > 0) {
+      desired.x += (Math.random() - 0.5) * cameraShake * 0.4;
+      desired.y += (Math.random() - 0.5) * cameraShake * 0.3;
+      cameraShake = Math.max(0, cameraShake - dt * 3.0);
+    }
+    world.camera.position.copy(desired);
+    world.camera.lookAt(target);
+    world.updateEnvironment(world.camera.position);
+    return;
+  }
+
+  // Snappy motorsport Chase Cam framing full rear end cleanly above dash cluster!
+  const reversing = player.drivetrain.speed < -0.4;
+  const chaseDist = 8.4 + Math.min(0.9, Math.abs(player.drivetrain.speed) * 0.015);
+  const chaseHeight = (reversing ? 3.2 : 2.75) + Math.min(0.5, Math.abs(player.drivetrain.speed) * 0.012);
+  desired.copy(playerPosition).addScaledVector(forward, -chaseDist);
+  desired.y += chaseHeight;
+  target.copy(playerPosition).addScaledVector(forward, 11);
+  target.y -= reversing ? 0.35 : 0.15;
+
   const desiredProjection = track.nearestPoint(desired.x, desired.z, player.progress, 100);
   const desiredGround = track.sample(desiredProjection.distance, desiredProjection.lateral).position.y;
-  desired.y = Math.max(desired.y, desiredGround + (hoodView ? 1.2 : 2.2));
+  desired.y = Math.max(desired.y, desiredGround + 2.1);
   if (cameraShake > 0) {
     desired.x += (Math.random() - 0.5) * cameraShake;
     desired.y += (Math.random() - 0.5) * cameraShake;
@@ -264,7 +535,7 @@ function updateCamera(dt: number): void {
   if (!finiteVector(world.camera.position) || player.respawnedThisFrame) {
     world.camera.position.copy(desired);
   } else {
-    const alpha = THREE.MathUtils.clamp(1 - Math.exp(-5 * Math.max(0, dt)), 0, 1);
+    const alpha = THREE.MathUtils.clamp(1 - Math.exp(-12 * Math.max(0, dt)), 0, 1);
     world.camera.position.lerp(desired, alpha);
   }
   const cameraProjection = track.nearestPoint(
@@ -312,6 +583,7 @@ function checkTrafficCollisions(): void {
       player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1.5);
       audio.crash();
       crashCount += 1;
+      cleanStreak = 0;
       cameraShake = closingSpeed > 25 ? 3.5 : 2.2;
       crashCooldown = 1.2;
       showMessage('Head-on!');
@@ -320,6 +592,7 @@ function checkTrafficCollisions(): void {
       player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1);
       audio.crash();
       crashCount += 1;
+      cleanStreak = 0;
       cameraShake = 1.2;
       crashCooldown = 1;
       showMessage('CRASH! Speed reduced');
@@ -332,6 +605,7 @@ function checkTrafficCollisions(): void {
 function frame(now: number): void {
   const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
+  elapsedTime += dt;
   if (dt * 1000 > 22) slowFrameSamples = Math.min(180, slowFrameSamples + 1);
   else slowFrameSamples = Math.max(0, slowFrameSamples - 1);
   billboards.setDensityScale(slowFrameSamples > 120 ? 0.5 : 1);
@@ -349,7 +623,9 @@ function frame(now: number): void {
       throttle: input.throttle ? 1 : 0,
       brake: input.brake ? 1 : 0,
       clutch,
+      handbrake: input.handbrake ? 1 : 0,
     });
+    if (drivetrain.kmh > topSpeedKmh) topSpeedKmh = drivetrain.kmh;
     if (player.respawnedThisFrame) audio.cancelExhaustEvents();
     const wrongWay = document.getElementById('wrong-way');
     wrongWay?.classList.toggle('active', player.lateral < 0);
@@ -372,9 +648,13 @@ function frame(now: number): void {
       const gapBefore = gapsBefore.get(car);
       if (gapBefore !== undefined && gapBefore > 0 && track.signedGap(player.progress, car.distance) <= 0) {
         passedCount += 1;
+        cleanStreak += 1;
       }
     }
     checkTrafficCollisions();
+    if (mapSettings.timePasses) {
+      lightingHour = (lightingHour + dt / 120) % 24;
+    }
     audio.update({
       rpm: drivetrain.rpm,
       redline: drivetrain.stats.redline,
@@ -382,11 +662,11 @@ function frame(now: number): void {
       throttle: input.throttle ? 1 : 0,
       speed: drivetrain.speed,
       dt,
-      stalled: drivetrain.stalled,
+      stalled: !drivetrain.engineOn,
       revLimit: drivetrain.status === 'revlimit',
       wheelspin: drivetrain.status === 'wheelspin',
       skidding: player.skidding,
-      braking: input.brake ? 1 : 0,
+      braking: input.brake || input.handbrake ? 1 : 0,
       offRoad: player.offRoad,
       blowOff: drivetrain.blowOffEvent,
       boost: drivetrain.boost,
@@ -400,9 +680,62 @@ function frame(now: number): void {
     }
   }
 
+  const renderHour = mapSettings.timePasses ? lightingHour : mapSettings.hour;
+  const lighting = timeOfDayLighting(renderHour);
+  updateWorldLighting(world, lighting, mapSettings.quality, player.mesh.position, elapsedTime);
+  weatherManager?.update(dt, world.camera.position);
+  const nightIntensity = Math.max(0, Math.min(1, (-lighting.sunAltitude + 0.15) * 1.3));
+  setNightLights(nightIntensity, world.skyUniforms.skyLow.value as THREE.Color);
+  traffic.setNightLights(nightIntensity);
+  updateHeadlightRig(headlightRig!, player.mesh.position, player.heading, nightIntensity);
+
+  // Real-time planar wet-road reflection anchored to the road centerline!
+  const wetness = mapSettings.weather === 'heavy-rain'
+    ? 1.0
+    : mapSettings.weather === 'rain'
+      ? 0.72
+      : mapSettings.quality === 'high'
+        ? 0.16
+        : 0;
+  const roadAnchor = track.sample(player.progress, 0);
+  const roadHeading = Math.atan2(-roadAnchor.tangent.x, -roadAnchor.tangent.z);
+  world.updatePlanarReflection(
+    roadAnchor.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
+    roadHeading,
+    roadAnchor.pitch,
+    wetness,
+    mapSettings.quality,
+  );
+
   updateCamera(dt);
-  updateHud(drivetrain, input, player.distance, crashCount, passedCount);
-  world.renderer.render(world.scene, world.camera);
+  const surfaceLabel = player.offRoad
+    ? 'OFF-ROAD'
+    : mapSettings.weather === 'snowfall'
+      ? 'SNOW'
+      : mapSettings.weather === 'rain' || mapSettings.weather === 'heavy-rain'
+        ? 'WET'
+        : 'DRY';
+  updateHud(drivetrain, input, player.distance, crashCount, passedCount, {
+    topSpeedKmh,
+    streak: cleanStreak,
+    surfaceLabel,
+  });
+
+  if (active) {
+    const roadPts: { x: number; z: number }[] = [];
+    for (let d = -60; d <= 360; d += 20) {
+      const p = track.sample(player.progress + d).position;
+      roadPts.push({ x: p.x, z: p.z });
+    }
+    const trafficPts = traffic.cars.map((c) => ({
+      x: c.mesh.position.x,
+      z: c.mesh.position.z,
+      oncoming: c.oncoming,
+    }));
+    updateMinimap(player.x, player.z, player.heading, roadPts, trafficPts);
+  }
+
+  world.renderFrame(mapSettings.quality, Math.abs(drivetrain.kmh), nightIntensity);
   requestAnimationFrame(frame);
 }
 

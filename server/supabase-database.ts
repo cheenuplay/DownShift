@@ -37,6 +37,19 @@ type RateLimitRow = {
   hits: number;
 };
 
+type FeedbackRow = {
+  id: number;
+  kind: string;
+  message: string;
+  ip_v4: string | null;
+  client_id: string | null;
+  vehicle_id: string | null;
+  map_code: string | null;
+  tags: string[];
+  status: string;
+  created_at: string;
+};
+
 export interface SupabaseDatabase {
   public: {
     Tables: {
@@ -85,6 +98,33 @@ export interface SupabaseDatabase {
         RateLimitRow,
         { key: string; window_start?: string; hits?: number },
         { key?: string; window_start?: string; hits?: number }
+      >;
+      feedback: Table<
+        FeedbackRow,
+        {
+          id?: number;
+          kind: string;
+          message: string;
+          ip_v4?: string | null;
+          client_id?: string | null;
+          vehicle_id?: string | null;
+          map_code?: string | null;
+          tags?: string[];
+          status?: string;
+          created_at?: string;
+        },
+        {
+          id?: number;
+          kind?: string;
+          message?: string;
+          ip_v4?: string | null;
+          client_id?: string | null;
+          vehicle_id?: string | null;
+          map_code?: string | null;
+          tags?: string[];
+          status?: string;
+          created_at?: string;
+        }
       >;
     };
     Views: {

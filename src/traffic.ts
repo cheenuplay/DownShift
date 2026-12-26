@@ -8,9 +8,9 @@ import {
 } from './car-models';
 import { LANE_OFFSETS, LoopTrack, ONCOMING_LANE_OFFSETS, SAME_DIRECTION_LANE_OFFSETS } from './track';
 
-const TRAFFIC_COLORS = [0x4c8794, 0xa34b3f, 0xc4c5bd, 0x566a4b, 0x625e84];
+const TRAFFIC_COLORS = [0x4c8794, 0xa34b3f, 0xc4c5bd, 0x566a4b, 0x625e84, 0xd4a448, 0x3b4d63];
 const TRAFFIC_SPAWN_AHEAD = 600;
-const MIN_SPAWN_GAP = 24;
+const MIN_SPAWN_GAP = 34;
 const TRAFFIC_BODY_TYPES: readonly TrafficBodyType[] = ['hatchback', 'sedan', 'suv'];
 const ONCOMING_BODY_TYPES: readonly TrafficBodyType[] = ['hatchback', 'sedan', 'suv', 'truck'];
 
@@ -34,6 +34,7 @@ export class TrafficManager {
   readonly cars: TrafficCar[] = [];
   private density = 4;
   private oncomingDensity = 3;
+  private nightIntensity = 0;
 
   constructor(private readonly scene: THREE.Scene, private readonly track: LoopTrack) {}
 
@@ -51,21 +52,42 @@ export class TrafficManager {
     this.fillPopulation(playerDistance);
   }
 
+  setNightLights(intensity: number): void {
+    const alpha = Math.max(0, Math.min(1, intensity));
+    if (Math.abs(alpha - this.nightIntensity) < 0.02) return;
+    this.nightIntensity = alpha;
+    for (const car of this.cars) {
+      this.applyTrafficHeadlights(car.mesh, alpha);
+    }
+  }
+
+  private applyTrafficHeadlights(root: THREE.Object3D, alpha: number): void {
+    for (const name of ['headlight_-1', 'headlight_1']) {
+      const light = root.getObjectByName(name);
+      if (light instanceof THREE.Mesh && light.material instanceof THREE.MeshStandardMaterial) {
+        light.material.emissiveIntensity = 1.4 + alpha * 3.8;
+      }
+    }
+  }
+
   update(dt: number, playerDistance: number): void {
     for (const car of this.cars) {
       const previousSpeed = car.speed;
       let nearestAhead = Number.POSITIVE_INFINITY;
       for (const other of this.cars) {
         if (other === car || other.lane !== car.lane) continue;
-        const gap = this.track.forwardGap(car.distance, other.distance);
+        // Oncoming traffic travels toward -distance, so "ahead" is smaller distance!
+        const gap = car.oncoming
+          ? this.track.forwardGap(other.distance, car.distance)
+          : this.track.forwardGap(car.distance, other.distance);
         if (gap > 0.1) nearestAhead = Math.min(nearestAhead, gap);
       }
 
-      const safeGap = 20 + car.speed * 0.55;
+      const safeGap = 22 + car.speed * 0.65;
       if (nearestAhead < safeGap) {
-        car.speed = Math.max(10, Math.min(car.speed, car.targetSpeed * (nearestAhead / safeGap)));
+        car.speed = Math.max(8, Math.min(car.speed, car.targetSpeed * (nearestAhead / safeGap)));
       } else {
-        car.speed = Math.min(car.targetSpeed, car.speed + dt * 1.4);
+        car.speed = Math.min(car.targetSpeed, car.speed + dt * 1.8);
       }
 
       car.wheelSpinAngle += car.speed / (car.truck ? 0.48 : 0.34) * dt;
@@ -74,14 +96,15 @@ export class TrafficManager {
       car.distance = this.track.advance(car.distance, (car.oncoming ? -1 : 1) * car.speed * dt);
       this.place(car);
     }
+
     for (const car of this.cars) {
       if (
-        (!car.oncoming && car.distance < playerDistance - 110) ||
-        (car.oncoming && (car.distance < playerDistance - 50 || car.distance > playerDistance + 600))
+        (!car.oncoming && (car.distance < playerDistance - 110 || car.distance > playerDistance + 760)) ||
+        (car.oncoming && (car.distance < playerDistance - 70 || car.distance > playerDistance + 650))
       ) {
         const desired = car.oncoming
-          ? playerDistance + 450 + this.track.road.randomAt(playerDistance, car.lane + 97) * 100
-          : playerDistance + TRAFFIC_SPAWN_AHEAD + this.track.road.randomAt(playerDistance, car.lane + 97) * 180;
+          ? playerDistance + 420 + this.track.road.randomAt(playerDistance, car.lane + 97) * 140
+          : playerDistance + 480 + this.track.road.randomAt(playerDistance, car.lane + 97) * 200;
         car.distance = this.nextSpawnDistance(car.lane, desired, car);
         car.speed = car.targetSpeed;
         this.place(car);
@@ -91,25 +114,32 @@ export class TrafficManager {
   }
 
   private fillPopulation(playerDistance: number): void {
-    const targetCount = Math.min(24, Math.round(this.density * 2.4));
-    while (this.cars.length < targetCount) {
-      const index = this.cars.length;
+    const targetSameDir = Math.min(24, Math.round(this.density * 2.4));
+    let sameCount = this.cars.filter((car) => !car.oncoming).length;
+    let index = 0;
+    while (sameCount < targetSameDir) {
       const laneIndex = index % SAME_DIRECTION_LANE_OFFSETS.length;
-      const truck = index % 10 === 5;
+      const truck = index % 8 === 5;
+      // Outer right lane (3) holds trucks & slower traffic; inner right lane (2) is the faster passing lane!
       const lane = truck ? 3 : 2 + laneIndex;
-      const color = TRAFFIC_COLORS[Math.floor(this.track.road.randomAt(playerDistance, index + 7) * TRAFFIC_COLORS.length)];
+      const color = TRAFFIC_COLORS[Math.floor(this.track.road.randomAt(playerDistance, index + 7) * TRAFFIC_COLORS.length)] ?? 0x4c8794;
       const bodyType = truck
         ? 'truck'
         : TRAFFIC_BODY_TYPES[
           Math.floor(this.track.road.randomAt(playerDistance, index + 19) * TRAFFIC_BODY_TYPES.length)
         ] ?? 'sedan';
-      const desired = playerDistance + TRAFFIC_SPAWN_AHEAD + index * MIN_SPAWN_GAP;
+      // Spread same-direction traffic smoothly from +90m to +620m so your lanes feel alive right away!
+      const spacing = (TRAFFIC_SPAWN_AHEAD - 90) / Math.max(1, targetSameDir);
+      const desired = playerDistance + 90 + index * Math.max(MIN_SPAWN_GAP, spacing)
+        + this.track.road.randomAt(playerDistance, index + 41) * 18;
       const distance = this.nextSpawnDistance(lane, desired);
       const length = truck ? 8 : 4.25;
       const width = truck ? 2 : 1.82;
       const mesh = buildTrafficModel(bodyType, color, length, width);
-      const laneSpeed = 16 + lane * 2.5;
-      const targetSpeed = Math.min(26, laneSpeed + this.track.road.randomAt(distance, index + 31) * 2);
+      this.applyTrafficHeadlights(mesh, this.nightIntensity);
+      // Realistic lane speed hierarchy: lane 2 (passing) faster than lane 3 (outer/trucks)
+      const baseSpeed = truck ? 15 : lane === 2 ? 22 : 18;
+      const targetSpeed = baseSpeed + this.track.road.randomAt(distance, index + 31) * 4;
       const car: TrafficCar = {
         mesh,
         lane,
@@ -128,27 +158,32 @@ export class TrafficManager {
       this.cars.push(car);
       this.scene.add(mesh);
       this.place(car);
+      sameCount += 1;
+      index += 1;
     }
+
     const oncomingCount = Math.min(12, this.oncomingDensity);
     let oncomingIndex = 0;
     while (this.cars.filter((car) => car.oncoming).length < oncomingCount) {
-      const lane = oncomingIndex % ONCOMING_LANE_OFFSETS.length;
-      const index = this.cars.length + oncomingIndex;
-      const desired = playerDistance + 450 + oncomingIndex * 95
-        + this.track.road.randomAt(playerDistance, index + 53) * 100;
+      const lane = oncomingIndex % ONCOMING_LANE_OFFSETS.length; // 0 or 1 (left side)
+      const seedIdx = this.cars.length + oncomingIndex;
+      const desired = playerDistance + 380 + oncomingIndex * 95
+        + this.track.road.randomAt(playerDistance, seedIdx + 53) * 80;
       const distance = this.nextSpawnDistance(lane, desired);
-      const speed = 18 + this.track.road.randomAt(distance, index + 71) * 12;
       const bodyType = ONCOMING_BODY_TYPES[
-        Math.floor(this.track.road.randomAt(distance, index + 83) * ONCOMING_BODY_TYPES.length)
+        Math.floor(this.track.road.randomAt(distance, seedIdx + 83) * ONCOMING_BODY_TYPES.length)
       ] ?? 'sedan';
+      const baseSpeed = bodyType === 'truck' ? 16 : lane === 0 ? 22 : 18;
+      const speed = baseSpeed + this.track.road.randomAt(distance, seedIdx + 71) * 6;
       const length = bodyType === 'truck' ? 8 : 4.25;
       const width = bodyType === 'truck' ? 2 : 1.82;
       const mesh = buildTrafficModel(
         bodyType,
-        TRAFFIC_COLORS[index % TRAFFIC_COLORS.length],
+        TRAFFIC_COLORS[seedIdx % TRAFFIC_COLORS.length] ?? 0x4c8794,
         length,
         width,
       );
+      this.applyTrafficHeadlights(mesh, this.nightIntensity);
       const car: TrafficCar = {
         mesh,
         lane,

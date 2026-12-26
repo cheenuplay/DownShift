@@ -3,8 +3,9 @@ import * as THREE from 'three';
 export const ROAD_SAMPLE_SPACING = 2;
 export const MAX_CURVATURE_RATE = 0.0012;
 export const MAX_ROAD_CURVATURE = 0.018;
+export const MAX_GRADE = 0.08;
 
-export type Biome = 'green' | 'desert' | 'autumn' | 'snow';
+export type Biome = 'forest' | 'desert' | 'autumn' | 'snow';
 
 export interface RoadSample {
   distance: number;
@@ -33,7 +34,7 @@ export interface RoadSurfaceSample {
   roll: number;
 }
 
-const BIOMES: readonly Biome[] = ['green', 'desert', 'autumn', 'snow'];
+const BIOMES: readonly Biome[] = ['forest', 'desert', 'autumn', 'snow'];
 const smoothStep = (t: number): number => t * t * (3 - 2 * t);
 
 function hashSeed(value: string): number {
@@ -60,6 +61,8 @@ export class ProceduralRoad {
   readonly samples: RoadSample[] = [];
   seedText = '0';
   seedValue = 0;
+  readonly curviness: number;
+  readonly hilliness: number;
   private random: () => number = createRandom(0);
   private scenerySeed = 0;
   private segmentStart = -100;
@@ -69,8 +72,12 @@ export class ProceduralRoad {
   private segmentStartGrade = 0;
   private segmentTargetGrade = 0;
   private nextBiomeDistance = 0;
+  readonly fixedBiome: Biome | null;
 
-  constructor(seed = '0') {
+  constructor(seed = '0', curviness = 5, hilliness = 4, fixedBiome: Biome | null = null) {
+    this.curviness = Math.max(0, Math.min(10, curviness));
+    this.hilliness = Math.max(0, Math.min(10, hilliness));
+    this.fixedBiome = fixedBiome;
     this.reset(seed);
   }
 
@@ -96,7 +103,7 @@ export class ProceduralRoad {
       heading: 0,
       curvature: 0,
       grade: 0,
-      biome: BIOMES[Math.floor(this.random() * BIOMES.length)],
+      biome: this.fixedBiome ?? BIOMES[Math.floor(this.random() * BIOMES.length)],
     });
     this.generateTo(0);
   }
@@ -240,25 +247,28 @@ export class ProceduralRoad {
       Math.min(from.curvature + maxChange, this.segmentTargetCurvature),
     );
     this.segmentStartGrade = from.grade;
-    this.segmentTargetGrade = (this.random() - 0.5) * 0.08;
+    this.segmentTargetGrade = (this.random() - 0.5) * MAX_GRADE * (this.hilliness / 10);
   }
 
   private chooseCurvature(): number {
+    // Curviness 0 = almost straight, 10 = frequent tight bends. The straight
+    // share fades out as curviness rises and bend magnitudes are scaled by
+    // curviness / 10. The result is always clamped by MAX_ROAD_CURVATURE below.
     const roll = this.random();
-    const magnitude = roll < 0.28
-      ? 0
-      : roll < 0.55
-        ? 0.002 + this.random() * 0.002
-        : roll < 0.79
-          ? 0.005 + this.random() * 0.004
-          : roll < 0.96
-            ? 0.01 + this.random() * 0.006
-            : 0.016 + this.random() * (MAX_ROAD_CURVATURE - 0.016);
-    if (magnitude === 0) return 0;
+    const straightChance = 0.28 * (1 - this.curviness / 10);
+    if (roll < straightChance) return 0;
+    const tier = this.random();
+    let magnitude: number;
+    if (tier < 0.35) magnitude = 0.002 + this.random() * 0.002;
+    else if (tier < 0.65) magnitude = 0.005 + this.random() * 0.004;
+    else if (tier < 0.85) magnitude = 0.01 + this.random() * 0.006;
+    else magnitude = 0.016 + this.random() * (MAX_ROAD_CURVATURE - 0.016);
+    magnitude *= this.curviness / 10;
     return (this.random() < 0.5 ? -1 : 1) * magnitude;
   }
 
   private biomeForDistance(distance: number, previous: Biome): Biome {
+    if (this.fixedBiome !== null) return this.fixedBiome;
     if (distance < this.nextBiomeDistance) return previous;
     let biome = previous;
     while (biome === previous) biome = BIOMES[Math.floor(this.random() * BIOMES.length)];

@@ -13,8 +13,22 @@ interface DashboardStats {
   seeds24h: number;
   unknownIpSeeds: number;
   activeBans: number;
+  openFeedback: number;
   activeWindowSeconds: number;
   recent: RecentSeed[];
+}
+
+interface FeedbackItem {
+  id: number;
+  kind: 'feedback' | 'bug' | 'idea';
+  message: string;
+  ipV4: string | null;
+  clientId: string | null;
+  vehicleId: string | null;
+  mapCode: string | null;
+  tags: string[];
+  status: 'open' | 'reviewed' | 'resolved';
+  createdAt: number;
 }
 
 interface Heartbeat {
@@ -78,6 +92,12 @@ const banIpInput = element<HTMLInputElement>('ban-ip');
 const banDurationInput = element<HTMLSelectElement>('ban-duration');
 const banReasonInput = element<HTMLInputElement>('ban-reason');
 const banMessage = element<HTMLParagraphElement>('ban-message');
+const feedbackList = element<HTMLElement>('feedback-list');
+const feedbackTagFilters = element<HTMLElement>('feedback-tag-filters');
+const feedbackStatusFilter = element<HTMLSelectElement>('feedback-status-filter');
+const feedbackDevMessage = element<HTMLParagraphElement>('feedback-dev-message');
+let cachedFeedback: FeedbackItem[] = [];
+let selectedTagFilter: string | null = null;
 let refreshTimer: number | undefined;
 let refreshing = false;
 
@@ -265,11 +285,238 @@ function renderRateLimits(rateLimits: RateLimit[]): void {
   }
 }
 
+function renderFeedbackTagFilters(items: FeedbackItem[]): void {
+  const allTags = new Set<string>();
+  for (const item of items) {
+    for (const tag of item.tags) allTags.add(tag);
+  }
+  feedbackTagFilters.replaceChildren();
+  const makeFilterBtn = (label: string, tag: string | null): HTMLButtonElement => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `tag-pill${selectedTagFilter === tag ? ' active' : ''}`;
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      selectedTagFilter = tag;
+      renderFeedbackList(cachedFeedback);
+    });
+    return btn;
+  };
+  feedbackTagFilters.append(makeFilterBtn('All tags', null));
+  for (const tag of [...allTags].sort()) {
+    feedbackTagFilters.append(makeFilterBtn(`#${tag}`, tag));
+  }
+}
+
+async function updateFeedbackItem(
+  id: number,
+  patch: { tags?: string[]; status?: 'open' | 'reviewed' | 'resolved' },
+): Promise<void> {
+  feedbackDevMessage.textContent = '';
+  try {
+    const response = await fetch('/api/dev/feedback/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, ...patch }),
+    });
+    if (response.status === 401) {
+      showLogin('Your session expired. Enter the phrase again.');
+      return;
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => null) as { error?: string } | null;
+      feedbackDevMessage.textContent = data?.error ?? 'Unable to update report.';
+      return;
+    }
+    const updated = await response.json() as FeedbackItem;
+    cachedFeedback = cachedFeedback.map((item) => (item.id === updated.id ? updated : item));
+    renderFeedbackList(cachedFeedback);
+    element<HTMLElement>('open-feedback').textContent =
+      cachedFeedback.filter((item) => item.status === 'open').length.toLocaleString();
+  } catch {
+    feedbackDevMessage.textContent = 'Unable to reach the feedback API.';
+  }
+}
+
+async function deleteFeedbackItem(id: number): Promise<void> {
+  if (!window.confirm('Delete this report permanently?')) return;
+  feedbackDevMessage.textContent = '';
+  try {
+    const response = await fetch('/api/dev/feedback/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    if (response.status === 401) {
+      showLogin('Your session expired. Enter the phrase again.');
+      return;
+    }
+    if (!response.ok) {
+      feedbackDevMessage.textContent = 'Unable to delete report.';
+      return;
+    }
+    cachedFeedback = cachedFeedback.filter((item) => item.id !== id);
+    renderFeedbackList(cachedFeedback);
+    element<HTMLElement>('open-feedback').textContent =
+      cachedFeedback.filter((item) => item.status === 'open').length.toLocaleString();
+  } catch {
+    feedbackDevMessage.textContent = 'Unable to reach the feedback API.';
+  }
+}
+
+function renderFeedbackList(items: FeedbackItem[]): void {
+  cachedFeedback = items;
+  renderFeedbackTagFilters(items);
+  const statusValue = feedbackStatusFilter.value;
+  const filtered = items.filter((item) => {
+    if (statusValue !== 'all' && item.status !== statusValue) return false;
+    if (selectedTagFilter !== null && !item.tags.includes(selectedTagFilter)) return false;
+    return true;
+  });
+
+  feedbackList.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-row';
+    empty.textContent = items.length === 0
+      ? 'No player reports yet.'
+      : 'No reports match the current filters.';
+    feedbackList.append(empty);
+    return;
+  }
+
+  for (const item of filtered) {
+    const card = document.createElement('article');
+    card.className = 'feedback-card';
+
+    const top = document.createElement('div');
+    top.className = 'feedback-card-top';
+    const badges = document.createElement('div');
+    badges.className = 'feedback-badges';
+    const kindBadge = document.createElement('span');
+    kindBadge.className = `kind-badge kind-${item.kind}`;
+    kindBadge.textContent = item.kind;
+    const ipLabel = document.createElement('span');
+    ipLabel.textContent = item.ipV4 ?? 'IPv6-only / unknown';
+    badges.append(kindBadge, ipLabel);
+    const timeWrap = document.createElement('span');
+    timeWrap.className = 'relative-time';
+    timeWrap.textContent = `${formatRelativeTime(item.createdAt)} · ${new Date(item.createdAt).toLocaleString()}`;
+    top.append(badges, timeWrap);
+
+    const text = document.createElement('p');
+    text.className = 'feedback-text';
+    text.textContent = item.message;
+
+    const meta = document.createElement('div');
+    meta.className = 'feedback-meta-row';
+    if (item.vehicleId) {
+      const veh = document.createElement('span');
+      veh.textContent = `Car: ${item.vehicleId}`;
+      meta.append(veh);
+    }
+    if (item.clientId) {
+      const cid = document.createElement('span');
+      cid.textContent = `Client: ${item.clientId.slice(0, 8)}…`;
+      cid.title = item.clientId;
+      meta.append(cid);
+    }
+    if (item.mapCode) {
+      const copyMap = document.createElement('button');
+      copyMap.type = 'button';
+      copyMap.className = 'button secondary copy-button';
+      copyMap.textContent = 'Copy map code';
+      copyMap.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(item.mapCode ?? '').then(() => {
+          copyMap.textContent = 'Copied!';
+          window.setTimeout(() => { copyMap.textContent = 'Copy map code'; }, 1200);
+        });
+      });
+      meta.append(copyMap);
+    }
+
+    const tagsRow = document.createElement('div');
+    tagsRow.className = 'feedback-tags-row';
+    for (const tag of item.tags) {
+      const pill = document.createElement('span');
+      pill.className = 'tag-pill';
+      pill.textContent = `#${tag}`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'tag-remove';
+      remove.setAttribute('aria-label', `Remove tag ${tag}`);
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        void updateFeedbackItem(item.id, { tags: item.tags.filter((t) => t !== tag) });
+      });
+      pill.append(remove);
+      tagsRow.append(pill);
+    }
+    const addForm = document.createElement('form');
+    addForm.className = 'tag-add-form';
+    const tagInput = document.createElement('input');
+    tagInput.type = 'text';
+    tagInput.maxLength = 32;
+    tagInput.placeholder = '+ add tag';
+    tagInput.setAttribute('aria-label', 'Add tag');
+    const addBtn = document.createElement('button');
+    addBtn.type = 'submit';
+    addBtn.className = 'button secondary';
+    addBtn.textContent = 'Add';
+    addForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const raw = tagInput.value.trim().toLowerCase().replace(/\s+/g, '-');
+      if (!raw || item.tags.includes(raw)) return;
+      void updateFeedbackItem(item.id, { tags: [...item.tags, raw] });
+    });
+    addForm.append(tagInput, addBtn);
+    tagsRow.append(addForm);
+
+    const actions = document.createElement('div');
+    actions.className = 'feedback-actions-row';
+    const statusSelect = document.createElement('select');
+    for (const opt of ['open', 'reviewed', 'resolved'] as const) {
+      const o = document.createElement('option');
+      o.value = opt;
+      o.textContent = opt;
+      o.selected = item.status === opt;
+      statusSelect.append(o);
+    }
+    statusSelect.addEventListener('change', () => {
+      void updateFeedbackItem(item.id, {
+        status: statusSelect.value as 'open' | 'reviewed' | 'resolved',
+      });
+    });
+    actions.append(statusSelect);
+    if (item.ipV4) {
+      const banBtn = document.createElement('button');
+      banBtn.type = 'button';
+      banBtn.className = 'button secondary copy-button';
+      banBtn.textContent = 'Ban IP';
+      const ip = item.ipV4;
+      banBtn.addEventListener('click', () => selectBanIp(ip));
+      actions.append(banBtn);
+    }
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'button secondary copy-button';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => { void deleteFeedbackItem(item.id); });
+    actions.append(delBtn);
+
+    card.append(top, text, meta, tagsRow, actions);
+    feedbackList.append(card);
+  }
+}
+
+feedbackStatusFilter.addEventListener('change', () => renderFeedbackList(cachedFeedback));
+
 function renderStats(stats: DashboardStats): void {
   element<HTMLElement>('total-users').textContent = stats.totalUsers.toLocaleString();
   element<HTMLElement>('active-users').textContent = stats.activeUsers.toLocaleString();
   element<HTMLElement>('inactive-users').textContent = stats.inactiveUsers.toLocaleString();
   element<HTMLElement>('active-bans').textContent = stats.activeBans.toLocaleString();
+  element<HTMLElement>('open-feedback').textContent = (stats.openFeedback ?? 0).toLocaleString();
   element<HTMLElement>('total-seeds').textContent = stats.totalSeeds.toLocaleString();
   element<HTMLElement>('seeds-24h').textContent = stats.seeds24h.toLocaleString();
   element<HTMLElement>('unknown-ip-seeds').textContent = stats.unknownIpSeeds.toLocaleString();
@@ -341,17 +588,19 @@ async function refreshDashboard(): Promise<void> {
         detail.textContent = 'Unable to retrieve system health.';
         detail.classList.remove('hidden');
       });
-    const [stats, heartbeats, bans, rateLimits] = await Promise.all([
+    const [stats, heartbeats, bans, rateLimits, feedback] = await Promise.all([
       dashboardJson<DashboardStats>('/api/dev/stats'),
       dashboardJson<Heartbeat[]>('/api/dev/heartbeats'),
       dashboardJson<IpBan[]>('/api/dev/bans'),
       dashboardJson<RateLimit[]>('/api/dev/rate-limits'),
+      dashboardJson<FeedbackItem[]>('/api/dev/feedback').catch(() => [] as FeedbackItem[]),
     ]);
     await healthRequest;
     renderStats(stats);
     renderHeartbeats(heartbeats, stats.activeWindowSeconds);
     renderBans(bans);
     renderRateLimits(rateLimits);
+    renderFeedbackList(feedback);
     refreshState.textContent =
       `Updated ${new Date().toLocaleTimeString()} · refreshes every 10 seconds`;
   } catch (error) {

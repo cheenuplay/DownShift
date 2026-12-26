@@ -56,11 +56,12 @@
         <div class="metrics primary-metrics">
           <article class="panel metric"><span>Tracked clients</span><strong id="total-users">0</strong></article>
           <article class="panel metric"><span>Active clients</span><strong id="active-users">0</strong></article>
-          <article class="panel metric"><span>Inactive clients</span><strong id="inactive-users">0</strong></article>
+          <article class="panel metric"><span>Open reports</span><strong id="open-feedback">0</strong></article>
           <article class="panel metric"><span>Active bans</span><strong id="active-bans">0</strong></article>
         </div>
         <p id="active-note" class="note"></p>
         <div class="metrics secondary-metrics">
+          <article class="panel metric"><span>Inactive clients</span><strong id="inactive-users">0</strong></article>
           <article class="panel metric"><span>Total seeds generated</span><strong id="total-seeds">0</strong></article>
           <article class="panel metric"><span>Seeds in last 24 hours</span><strong id="seeds-24h">0</strong></article>
           <article class="panel metric subtle-metric">
@@ -68,6 +69,27 @@
             <strong id="unknown-ip-seeds">0</strong>
           </article>
         </div>
+
+        <section class="panel feedback-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PLAYER REPORTS</p>
+              <h2>Feedback &amp; bug reports</h2>
+            </div>
+            <span class="refresh-state">Identified by IPv4 · click tags to filter</span>
+          </div>
+          <div class="feedback-filters">
+            <select id="feedback-status-filter" aria-label="Filter by status">
+              <option value="all">All statuses</option>
+              <option value="open">Open</option>
+              <option value="reviewed">Reviewed</option>
+              <option value="resolved">Resolved</option>
+            </select>
+            <div id="feedback-tag-filters" class="tag-filters"></div>
+          </div>
+          <p id="feedback-dev-message" class="message" aria-live="polite"></p>
+          <div id="feedback-list" class="feedback-list"></div>
+        </section>
 
         <section class="panel clients-panel">
           <div class="section-heading">

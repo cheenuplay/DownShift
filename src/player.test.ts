@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { Drivetrain } from './drivetrain';
+import { getCarPreset } from './car-presets';
 import {
   advanceBicycle,
   maxSteerAngle,
@@ -14,28 +15,35 @@ import { LoopTrack } from './track';
 const stats = { hp: 200, massKg: 1200, redline: 7000, finalDrive: 3.7, grip: 1 };
 const clutchIn = { throttle: 0, brake: 0, clutch: 1 };
 
-function createPlayer(): PlayerCar {
+function headingDelta(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+function createPlayer(drivetrain = new Drivetrain(stats)): PlayerCar {
   const scene = new THREE.Scene();
   const track = new LoopTrack(scene, 'player-test');
-  return new PlayerCar(scene, track, new Drivetrain(stats));
+  return new PlayerCar(scene, track, drivetrain);
 }
 
 describe('PlayerCar', () => {
   it('does not yaw from steering input while stationary', () => {
     const player = createPlayer();
+    const startingHeading = player.heading;
     player.update(0.1, 1, clutchIn);
-    expect(player.heading).toBeCloseTo(0);
+    expect(headingDelta(startingHeading, player.heading)).toBeCloseTo(0);
   });
 
   it('responds immediately to steering while moving without exceeding road curvature', () => {
     const player = createPlayer();
     const speed = 5;
     const dt = 1 / 60;
+    const startingHeading = player.heading;
     player.drivetrain.speed = speed;
     player.update(dt, 1, clutchIn);
 
-    expect(player.heading).toBeGreaterThan(0);
-    expect(player.heading / (speed * dt)).toBeLessThanOrEqual(MAX_ROAD_CURVATURE + 1e-12);
+    const yaw = headingDelta(startingHeading, player.heading);
+    expect(yaw).toBeGreaterThan(0);
+    expect(yaw / (speed * dt)).toBeLessThanOrEqual(MAX_ROAD_CURVATURE + 1e-12);
   });
 
   it('keeps turning under low grip instead of dropping to near-zero yaw', () => {
@@ -43,20 +51,28 @@ describe('PlayerCar', () => {
     player.steeringCapPercent = 90;
     player.offRoad = true;
     player.drivetrain.speed = 40;
+    const startingHeading = player.heading;
     player.update(0.1, 1, clutchIn);
 
     expect(player.skidding).toBe(true);
-    expect(player.heading).toBeGreaterThan(0);
-    expect(player.heading / (40 * 0.1)).toBeGreaterThan(MAX_ROAD_CURVATURE * 0.3);
+    const yaw = headingDelta(startingHeading, player.heading);
+    expect(yaw).toBeGreaterThan(0);
+    expect(yaw / (40 * 0.1)).toBeGreaterThan(MAX_ROAD_CURVATURE * 0.3);
   });
 
   it('steers left car-relatively without exceeding the road curvature limit', () => {
     const player = createPlayer();
     const startX = player.x;
+    const startZ = player.z;
+    const startingHeading = player.heading;
     player.drivetrain.speed = 10;
     player.update(0.1, 1, clutchIn);
-    expect(player.x).toBeLessThan(startX);
-    expect(player.heading).toBeGreaterThan(0);
+    const initialForwardX = -Math.sin(startingHeading);
+    const initialForwardZ = -Math.cos(startingHeading);
+    const leftwardDisplacement =
+      initialForwardZ * (player.x - startX) - initialForwardX * (player.z - startZ);
+    expect(leftwardDisplacement).toBeGreaterThan(0);
+    expect(headingDelta(startingHeading, player.heading)).toBeGreaterThan(0);
     expect(player.skidding).toBe(false);
 
     const cappedPose = advanceBicycle(
@@ -72,17 +88,20 @@ describe('PlayerCar', () => {
   it('respects the 35%-90% steering cap and allows disabling the cap', () => {
     const capped = createPlayer();
     capped.steeringCapPercent = 35;
+    const cappedStartingHeading = capped.heading;
     capped.drivetrain.speed = 10;
     capped.update(0.1, 1, clutchIn);
-    const cappedCurvature = capped.heading / (10 * 0.1);
+    const cappedCurvature = headingDelta(cappedStartingHeading, capped.heading) / (10 * 0.1);
     expect(cappedCurvature).toBeGreaterThan(0);
     expect(cappedCurvature).toBeLessThanOrEqual(MAX_ROAD_CURVATURE * 0.35 + 1e-3);
 
     const uncapped = createPlayer();
     uncapped.steeringCapEnabled = false;
+    const uncappedStartingHeading = uncapped.heading;
     uncapped.drivetrain.speed = 10;
     uncapped.update(0.1, 1, clutchIn);
-    expect(uncapped.heading / (10 * 0.1)).toBeGreaterThan(MAX_ROAD_CURVATURE);
+    expect(headingDelta(uncappedStartingHeading, uncapped.heading) / (10 * 0.1))
+      .toBeGreaterThan(MAX_ROAD_CURVATURE);
   });
 
   it('turns left and right on a flat plane for two seconds at 40 km/h', () => {
@@ -129,6 +148,31 @@ describe('PlayerCar', () => {
     expect(player.lateral).toBeCloseTo(1.8);
     expect(player.drivetrain.speed).toBe(0);
     expect(player.drivetrain.events).toContain('RESPAWNED TO ROAD');
+  });
+
+  it('resets Corvette and BMW presets to neutral on run reset and respawn', () => {
+    for (const id of ['corvette-c8-z06', 'bmw-m4-competition']) {
+      const preset = getCarPreset(id);
+      if (!preset) throw new Error(`Missing preset: ${id}`);
+      const player = createPlayer(new Drivetrain({
+        hp: preset.peakPowerHp,
+        massKg: preset.massKg,
+        redline: preset.redline,
+        grip: preset.grip,
+        preset,
+      }));
+      player.drivetrain.gear = 1;
+      player.reset();
+      expect(player.drivetrain.gear).toBe(0);
+
+      player.drivetrain.gear = 3;
+      player.x += 24;
+      for (let i = 0; i < 40 && !player.respawnedThisFrame; i += 1) {
+        player.update(0.1, 0, clutchIn);
+      }
+      expect(player.respawnedThisFrame).toBe(true);
+      expect(player.drivetrain.gear).toBe(0);
+    }
   });
 });
 

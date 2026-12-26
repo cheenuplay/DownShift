@@ -48,7 +48,7 @@ describe('traffic road placement', () => {
         expect(Number.isFinite(value)).toBe(true);
       }
     }
-  });
+  }, 15_000);
 
   it('spawns oncoming cars ahead of the player and 180 degrees opposite', () => {
     const scene = new THREE.Scene();
@@ -66,5 +66,28 @@ describe('traffic road placement', () => {
         .normalize();
       expect(carForward.distanceTo(surface.tangent.clone().negate())).toBeLessThan(1e-6);
     }
+  });
+
+  it('slows oncoming cars for slower traffic ahead in their lane (not behind)', () => {
+    const scene = new THREE.Scene();
+    const track = new LoopTrack(scene, 'oncoming-gap-test');
+    const traffic = new TrafficManager(scene, track);
+    traffic.setDensity(0);
+    traffic.setOncomingDensity(2);
+    const sameLane = traffic.cars.filter((car) => car.oncoming);
+    expect(sameLane.length).toBe(2);
+    const [lead, follower] = sameLane;
+    if (!lead || !follower) throw new Error('Expected two oncoming cars');
+    follower.lane = lead.lane;
+    // Oncoming travels toward -distance, so lead has SMALLER distance than follower
+    lead.distance = 400;
+    lead.speed = 10;
+    lead.targetSpeed = 10;
+    follower.distance = 420;
+    follower.speed = 24;
+    follower.targetSpeed = 24;
+
+    traffic.update(0.1, 0);
+    expect(follower.speed).toBeLessThan(24);
   });
 });

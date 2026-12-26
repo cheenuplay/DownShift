@@ -88,4 +88,77 @@ describe('Supabase service store', () => {
       }],
     });
   });
+
+  it('inserts, reads, and updates feedback tags and status in Supabase', async () => {
+    const calls: Array<{ url: string; method: string; body: string }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = input instanceof Request
+        ? input.url
+        : input instanceof URL
+          ? input.href
+          : input;
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? init.body : '';
+      calls.push({ url, method, body });
+      if (method === 'GET') {
+        return new Response(JSON.stringify([{
+          id: 42,
+          kind: 'bug',
+          message: 'Wheel wobbles in reverse',
+          ip_v4: '203.0.113.10',
+          client_id: '00000000-0000-4000-8000-000000000001',
+          vehicle_id: 'porsche-911-gt3',
+          map_code: 'GU1-test-f112c05042m0',
+          tags: ['wheels'],
+          status: 'open',
+          created_at: '2026-01-02T03:04:05.000Z',
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'PATCH') {
+        return new Response(JSON.stringify({
+          id: 42,
+          kind: 'bug',
+          message: 'Wheel wobbles in reverse',
+          ip_v4: '203.0.113.10',
+          client_id: '00000000-0000-4000-8000-000000000001',
+          vehicle_id: 'porsche-911-gt3',
+          map_code: 'GU1-test-f112c05042m0',
+          tags: ['wheels', 'fixed'],
+          status: 'resolved',
+          created_at: '2026-01-02T03:04:05.000Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(null, { status: 201 });
+    };
+    const store = new SupabaseSeedStore(
+      'https://example.supabase.co',
+      'test-service-role-key',
+      fetcher,
+    );
+
+    await store.insertFeedback({
+      kind: 'bug',
+      message: 'Wheel wobbles in reverse',
+      ipV4: '203.0.113.10',
+      clientId: '00000000-0000-4000-8000-000000000001',
+      vehicleId: 'porsche-911-gt3',
+      mapCode: 'GU1-test-f112c05042m0',
+      createdAt: Date.parse('2026-01-02T03:04:05.000Z'),
+    });
+    const list = await store.getFeedback(50);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      id: 42,
+      kind: 'bug',
+      ipV4: '203.0.113.10',
+      tags: ['wheels'],
+      status: 'open',
+    });
+
+    const updated = await store.updateFeedback(42, { tags: ['wheels', 'fixed'], status: 'resolved' });
+    expect(updated.tags).toEqual(['wheels', 'fixed']);
+    expect(updated.status).toBe('resolved');
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.url).toContain('/rest/v1/feedback');
+  });
 });

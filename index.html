@@ -3,36 +3,59 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#111916" />
+    <meta name="theme-color" content="#0a100e" />
     <title>GEAR Up: DownShift</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="game"></div>
-    <main id="setup" class="overlay">
-      <section class="panel setup-panel">
-        <p class="eyebrow">MANUAL DRIVING SIMULATOR</p>
-        <h1>GEAR <span>UP</span><br />DownShift</h1>
-        <p class="intro">Find the bite point. Match your revs. Keep it between the lines.</p>
-        <label class="seed-row">Road seed <span>Leave empty for a new road</span><input id="road-seed" type="text" autocomplete="off" placeholder="Random on start" /></label>
-        <label class="vehicle-select-row">Vehicle
-          <select id="vehicle-select">
-            <option value="custom">Custom build</option>
-            <option value="corvette-c8-z06">Corvette C8 Z06 (2023)</option>
-            <option value="bmw-m4-competition">BMW M4 Competition (G82, RWD)</option>
-            <option value="toyota-gr-supra-30">Toyota GR Supra 3.0 (A90, 6MT)</option>
-            <option value="mustang-ecoboost-hpp">Ford Mustang EcoBoost High Performance (6MT)</option>
-          </select>
-        </label>
-        <div class="paint-controls">
-          <span>Paint</span>
-          <div id="paint-swatches" class="paint-swatches" aria-label="Paint swatches"></div>
-          <label>Custom color <input id="custom-paint" type="color" value="#e4a544" /></label>
-        </div>
-        <div class="setup-layout">
-          <div class="setup-controls">
-            <details class="menu-section" open>
-              <summary>Car</summary>
+
+    <!-- ============ SETUP GARAGE (LIVE 3D SHOWCASE BEHIND) ============ -->
+    <main id="setup" class="overlay setup-overlay">
+      <div class="setup-stage">
+        <section class="panel setup-panel">
+          <header class="garage-header">
+            <p class="eyebrow">MANUAL DRIVING SIMULATOR · v2.0</p>
+            <h1>GEAR <span>UP</span><br />DownShift</h1>
+            <p class="intro">Find the bite point. Match your revs. Own the apex.</p>
+          </header>
+
+          <nav class="setup-tabs" role="tablist" aria-label="Setup sections">
+            <button type="button" class="setup-tab active" data-setup-tab="garage" role="tab" aria-selected="true">Garage</button>
+            <button type="button" class="setup-tab" data-setup-tab="tuning" role="tab" aria-selected="false">Tuning</button>
+            <button type="button" class="setup-tab" data-setup-tab="world" role="tab" aria-selected="false">World</button>
+            <button type="button" class="setup-tab" data-setup-tab="traffic" role="tab" aria-selected="false">Traffic</button>
+          </nav>
+
+          <div class="setup-scroll">
+            <!-- TAB 1: GARAGE -->
+            <div class="tab-pane active" data-tab-pane="garage">
+              <label class="vehicle-select-row">
+                <span class="field-label">Select Vehicle</span>
+                <select id="vehicle-select">
+                  <option value="custom">Custom build</option>
+                </select>
+              </label>
+
+              <div class="paint-controls">
+                <span class="field-label">Paint Finish</span>
+                <div id="paint-swatches" class="paint-swatches" aria-label="Paint swatches"></div>
+                <label class="custom-paint-label" title="Custom color">
+                  <input id="custom-paint" type="color" value="#e4a544" />
+                </label>
+              </div>
+
+              <section id="preset-card" class="preset-card hidden" aria-live="polite">
+                <h3 id="preset-name"></h3>
+                <p id="preset-specs"></p>
+                <p id="preset-benchmarks" class="bench-line"></p>
+                <details>
+                  <summary>Data sources and estimates</summary>
+                  <ul id="preset-sources"></ul>
+                </details>
+                <button id="copy-preset" class="secondary" type="button">Copy specs to custom build</button>
+              </section>
+
               <div id="custom-controls" class="settings-grid">
                 <label class="custom-setting">Power <output id="power-value">200 hp</output><input id="power" type="range" min="80" max="800" value="200" /></label>
                 <label class="custom-setting">Weight <output id="weight-value">1200 kg</output><input id="weight" type="range" min="800" max="2200" value="1200" /></label>
@@ -40,96 +63,222 @@
                 <label class="custom-setting">Gearing <output id="gearing-value">1.00x</output><input id="gearing" type="range" min="0.75" max="1.25" step="0.01" value="1" /></label>
                 <label class="custom-setting">Tire grip <output id="grip-value">1.0</output><input id="grip" type="range" min="0.7" max="1.3" step="0.1" value="1.0" /></label>
               </div>
-            </details>
-            <details class="menu-section">
-              <summary>Engine</summary>
+
+              <div id="gear-speed-table" class="gear-speed-table"></div>
+            </div>
+
+            <!-- TAB 2: TUNING -->
+            <div class="tab-pane" data-tab-pane="tuning">
               <div class="settings-grid">
-                <label id="custom-engine-setting" class="select-setting">Engine <select id="engine-type"><option value="na">Naturally aspirated</option><option value="turbo">Turbo</option></select></label>
+                <label id="custom-engine-setting" class="select-setting">Engine aspiration <select id="engine-type"><option value="na">Naturally aspirated</option><option value="turbo">Turbocharged</option></select></label>
                 <label>Clutch release <output id="clutch-release-value">0.30 s</output><input id="clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
                 <label>Exhaust effects <output id="setup-exhaust-intensity-value">100%</output><input id="setup-exhaust-intensity" type="range" min="0" max="1.6" step="0.1" value="1" /></label>
               </div>
-              <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist</label>
-            </details>
-            <details class="menu-section">
-              <summary>Traffic and road</summary>
+              <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist (smoother bite zone)</label>
+              <p class="setup-help">Tip: Hold <kbd>Space</kbd> while pressing <kbd>Q</kbd>/<kbd>E</kbd> to shift cleanly, then blend off the clutch as you roll onto throttle.</p>
+            </div>
+
+            <!-- TAB 3: WORLD -->
+            <div class="tab-pane" data-tab-pane="world">
+              <div class="preset-block">
+                <div class="block-head">
+                  <span class="field-label">Map Presets</span>
+                  <label class="map-source-toggle">
+                    <span>Seed</span>
+                    <input id="map-generation-toggle" type="checkbox" role="switch" aria-label="Generate from a map preset" />
+                    <span>Preset</span>
+                  </label>
+                </div>
+                <div id="map-presets" class="map-presets-grid"></div>
+              </div>
+
+              <div class="settings-grid" style="margin-top:12px;">
+                <label class="select-setting">Biome <select id="map-biome"></select></label>
+                <label class="select-setting">Time of day <select id="map-time-of-day"></select></label>
+                <label>Hour <output id="map-hour-value">12</output><input id="map-hour" type="range" min="0" max="24" value="12" /></label>
+                <label class="select-setting">Weather <select id="map-weather"></select></label>
+                <label>Curviness <output id="map-curviness-value">5</output><input id="map-curviness" type="range" min="0" max="10" value="5" /></label>
+                <label>Hilliness <output id="map-hilliness-value">4</output><input id="map-hilliness" type="range" min="0" max="10" value="4" /></label>
+                <label class="select-setting">Scenery <select id="map-scenery"></select></label>
+                <label class="select-setting">Quality <select id="map-quality"></select></label>
+              </div>
+              <label class="check-row compact-check"><input id="map-time-passes" type="checkbox" /> Time passes during the drive</label>
+              <label class="check-row compact-check"><input id="map-weather-grip" type="checkbox" /> Weather affects tire grip</label>
+
+              <label class="seed-row" style="margin-top:10px;">
+                Road seed <span>Leave empty for random</span>
+                <input id="road-seed" type="text" autocomplete="off" placeholder="Random on start" />
+              </label>
+              <div class="seed-actions">
+                <input id="map-seed" type="text" autocomplete="off" placeholder="Active seed" aria-label="Active map seed" />
+                <button id="map-randomize" type="button" class="secondary">Random</button>
+                <button id="map-daily-seed" type="button" class="secondary">Daily</button>
+              </div>
+              <div class="code-actions">
+                <input id="map-code" type="text" autocomplete="off" placeholder="GU1-..." title="Paste a map code here" />
+                <button id="map-copy-code" type="button" class="secondary">Copy</button>
+                <button id="map-paste-code" type="button" class="secondary">Load</button>
+              </div>
+            </div>
+
+            <!-- TAB 4: TRAFFIC -->
+            <div class="tab-pane" data-tab-pane="traffic">
               <div class="settings-grid">
-                <label>Traffic density <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
+                <label>Same-direction traffic <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
                 <label>Oncoming traffic <output id="oncoming-density-value">3</output><input id="oncoming-density" type="range" min="0" max="10" value="3" /></label>
               </div>
-            </details>
+              <p class="setup-help">Right-hand traffic: <b>Right 2 lanes ↑</b> go forward (inner lane faster, outer lane for trucks). <b>Left 2 lanes ↓</b> are oncoming. Shift down below Neutral (<kbd>Q</kbd>) when stopped to engage <b>Reverse (R)</b>.</p>
+            </div>
           </div>
-          <aside class="setup-insights">
-            <section id="preset-card" class="preset-card hidden" aria-live="polite">
-              <h3 id="preset-name"></h3>
-              <p id="preset-specs"></p>
-              <p id="preset-benchmarks"></p>
-              <details>
-                <summary>Data sources and estimates</summary>
-                <ul id="preset-sources"></ul>
-              </details>
-              <button id="copy-preset" class="secondary" type="button">Copy to custom</button>
-              <p>Copies power, mass, redline, and grip only. Custom builds use six derived gears and do not inherit preset gearing or transmission tuning.</p>
-            </section>
-            <div id="gear-speed-table" class="gear-speed-table"></div>
-            <section id="car-summary" class="car-summary" aria-live="polite">
-              <h3>Car summary</h3>
-              <div class="summary-grid">
-                <span>0-60 mph <b id="summary-0060">--</b></span>
-                <span>0-100 <b id="summary-0100">--</b></span>
-                <span>Top speed <b id="summary-top">--</b></span>
-                <span>1st max <b id="summary-first">--</b></span>
-                <span>Power/weight <b id="summary-pw">--</b></span>
-                <span>100-0 <b id="summary-braking">--</b></span>
-                <span>Max lateral <b id="summary-lateral">--</b></span>
-              </div>
-            </section>
-          </aside>
-        </div>
-        <div class="panel-actions sticky-start">
-          <button id="start" class="primary">Start in neutral</button>
-        </div>
-        <p class="setup-help">W / ↑ gas · S / ↓ brake · A / D steer · Space clutch · Q / E shift</p>
-      </section>
+
+          <div class="panel-actions sticky-start">
+            <button id="start" class="primary">Start in neutral</button>
+          </div>
+          <div class="footer-row">
+            <p class="setup-help footer-hint">W/↑ Gas · S/↓ Brake · A/D Steer · Space Clutch · Q/E Shift · I Engine</p>
+            <button id="open-feedback-setup" type="button" class="link-btn">Report / Feedback</button>
+          </div>
+        </section>
+
+        <!-- FLOATING RIGHT TELEMETRY CARD (SHOWS OPEN 3D CAR IN CENTER!) -->
+        <aside class="showcase-telemetry">
+          <div class="telemetry-card">
+            <h3>Route Preview <span>First 2 km</span></h3>
+            <canvas id="map-preview" width="300" height="175" aria-label="Route preview"></canvas>
+          </div>
+          <section id="car-summary" class="telemetry-card car-summary" aria-live="polite">
+            <h3>Performance Spec</h3>
+            <div class="summary-grid">
+              <span>0-60 mph <b id="summary-0060">--</b></span>
+              <span>0-100 <b id="summary-0100">--</b></span>
+              <span>Top speed <b id="summary-top">--</b></span>
+              <span>1st max <b id="summary-first">--</b></span>
+              <span>Power/Wt <b id="summary-pw">--</b></span>
+              <span>100-0 <b id="summary-braking">--</b></span>
+              <span>Max Lat <b id="summary-lateral">--</b></span>
+            </div>
+          </section>
+        </aside>
+      </div>
     </main>
+
+    <!-- ============ IN-GAME MOTORSPORT HUD ============ -->
     <aside id="hud" aria-live="polite">
-      <div id="vehicle-name" class="vehicle-name">Custom build</div>
-      <div class="hud-top">
-        <div class="readout"><span class="label">SPEED</span><strong><span id="speed">0</span><small> km/h</small></strong></div>
-        <div class="readout gear-readout"><span class="label">GEAR</span><strong id="gear">N</strong></div>
-        <div class="readout"><span class="label">ENGINE</span><strong><span id="rpm">900</span><small> rpm</small></strong></div>
+      <!-- Top Left: Run stats + Engine button -->
+      <div class="hud-corner hud-tl">
+        <div class="hud-pill-row">
+          <button id="engine-toggle" data-action="engine" class="menu-button engine-toggle" aria-label="Toggle engine" aria-pressed="false">ENGINE OFF</button>
+          <span id="vehicle-name" class="vehicle-name">Custom build</span>
+          <span id="surface-badge" class="surface-badge">DRY</span>
+        </div>
+        <div class="hud-stats">
+          <span>DIST <b id="distance">0.0</b><small>m</small></span>
+          <span>TOP <b id="top-speed">0</b><small>km/h</small></span>
+          <span>PASS <b id="passed">0</b></span>
+          <span>STREAK <b id="streak">0</b></span>
+          <span>CRASH <b id="crashes">0</b></span>
+        </div>
       </div>
-      <div class="tach"><div class="tach-scale"><span>RPM</span><span id="shift-light">SHIFT</span></div><div class="tach-track"><div id="tach-fill"></div><div class="tach-redline"></div></div><div class="clutch-track"><div id="clutch-fill"></div></div><div class="clutch-info"><span id="clutch-indicator">CLUTCH 0%</span><span id="slip-indicator">SLIP</span></div></div>
-      <div class="hud-bottom">
-        <span>CRASH <b id="crashes">0</b></span>
-        <span>DIST <b id="distance">0.0</b> m</span><span>PASS <b id="passed">0</b></span>
+
+      <!-- Top Right: Live Minimap + Pause / Menu -->
+      <div class="hud-corner hud-tr">
+        <div class="hud-btn-row">
+          <button id="pause" class="menu-button pause-button">Pause</button>
+          <button id="menu" class="menu-button">Menu</button>
+        </div>
+        <canvas id="minimap" width="144" height="144" aria-label="Track minimap"></canvas>
       </div>
+
+      <!-- Center Alerts -->
       <div id="message" role="status"></div>
       <div id="wrong-way" class="wrong-way">WRONG WAY LANE</div>
-      <button id="pause" class="menu-button pause-button">Pause</button>
-      <button id="menu" class="menu-button">Menu</button>
-      <p class="key-hints">C camera · M mute</p>
+
+      <!-- Bottom Center: Digital Motorsport Dash Cluster -->
+      <div class="dash-cluster">
+        <!-- LED Shift Light Bar -->
+        <div id="shift-leds" class="shift-leds" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+
+        <div class="dash-main">
+          <!-- Pedal Telemetry Bars -->
+          <div class="pedal-telemetry" aria-hidden="true">
+            <div class="pedal-bar"><div class="pedal-fill clutch" id="clutch-bar"></div><span>CL</span></div>
+            <div class="pedal-bar"><div class="pedal-fill brake" id="brake-bar"></div><span>BR</span></div>
+            <div class="pedal-bar"><div class="pedal-fill throttle" id="throttle-bar"></div><span>TH</span></div>
+          </div>
+
+          <!-- Arc Tach + Center Gear & Speed -->
+          <div class="dash-dial">
+            <svg viewBox="0 0 220 118" class="tach-arc" aria-hidden="true">
+              <path d="M 18 106 A 92 92 0 0 1 202 106" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="10" stroke-linecap="round" />
+              <path d="M 176 38 A 92 92 0 0 1 202 106" fill="none" stroke="rgba(255,79,66,0.45)" stroke-width="10" stroke-linecap="round" />
+              <path id="tach-arc-fill" d="M 18 106 A 92 92 0 0 1 202 106" fill="none" stroke="#c8f052" stroke-width="10" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="250" />
+            </svg>
+            <div class="dial-center">
+              <strong id="gear" class="dial-gear">N</strong>
+              <div class="dial-speed"><span id="speed">0</span><small>km/h</small></div>
+              <div class="dial-rpm"><span id="rpm">900</span><small> rpm</small></div>
+            </div>
+          </div>
+
+          <!-- Right Indicators -->
+          <div class="dash-side">
+            <span id="shift-light" class="dash-chip shift-chip">SHIFT</span>
+            <span id="slip-indicator" class="dash-chip slip-chip">SLIP</span>
+            <span id="clutch-indicator" class="dash-chip clutch-chip">CLUTCH 0%</span>
+            <div id="boost-wrap" class="boost-wrap hidden">
+              <span class="boost-label">BOOST</span>
+              <div class="boost-track"><div id="boost-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legacy thin bars kept compact for smooth clutch/rpm visual feedback -->
+        <div class="tach">
+          <div class="tach-track"><div id="tach-fill"></div></div>
+          <div class="clutch-track"><div id="clutch-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="key-hints" aria-label="Driving controls">
+        <span data-key-hint="throttle"><kbd data-key-label="throttle"></kbd> GAS</span>
+        <span data-key-hint="clutch"><kbd data-key-label="clutch"></kbd> CL</span>
+        <span data-key-hint="brake"><kbd data-key-label="brake"></kbd> BRK</span>
+        <span data-key-hint="steerLeft"><kbd data-key-label="steerLeft"></kbd> L</span>
+        <span data-key-hint="steerRight"><kbd data-key-label="steerRight"></kbd> R</span>
+        <span data-key-hint="shiftDown"><kbd data-key-label="shiftDown"></kbd> -</span>
+        <span data-key-hint="shiftUp"><kbd data-key-label="shiftUp"></kbd> +</span>
+        <span data-key-hint="handbrake"><kbd data-key-label="handbrake"></kbd> HB</span>
+        <span data-key-hint="camera"><kbd data-key-label="camera"></kbd> CAM</span>
+      </div>
     </aside>
+
+    <!-- ============ TOUCH CONTROLS ============ -->
     <div id="touch-controls" aria-label="Driving controls">
       <div class="touch-cluster steering-cluster">
         <button data-control="steerLeft">◀</button><button data-control="steerRight">▶</button>
       </div>
       <div class="touch-cluster shift-cluster">
-        <button data-action="shiftDown">Q</button><button data-control="clutch">CL</button><button data-action="shiftUp">E</button>
+        <button data-action="shiftDown">Q</button><button data-control="clutch">CL</button><button data-action="shiftUp">E</button><button data-action="handbrake" aria-label="Toggle handbrake" aria-pressed="false">HB</button>
       </div>
       <div class="touch-cluster pedal-cluster">
         <button data-control="brake">BRAKE</button><button data-control="throttle" class="gas">GAS</button>
       </div>
       <button id="touch-pause" data-action="pause" class="touch-pause">Ⅱ</button>
     </div>
+
+    <!-- ============ PAUSE & SETTINGS ============ -->
     <div id="pause-overlay" class="overlay hidden">
       <section id="pause-menu-panel" class="panel pause-panel">
         <p class="eyebrow">DRIVE SESSION</p>
         <h2>Paused</h2>
         <div class="pause-actions">
           <button id="resume-game" class="primary">Resume</button>
-          <button id="restart-game" class="secondary">Restart</button>
+          <button id="restart-game" class="secondary">Restart run</button>
           <button id="open-settings" class="secondary">Settings</button>
-          <button id="quit-to-setup" class="secondary">Quit to setup</button>
+          <button id="open-feedback-pause" class="secondary">Report / Feedback</button>
+          <button id="quit-to-setup" class="secondary">Return to garage</button>
         </div>
         <p class="setup-help">Esc / P to resume or pause</p>
       </section>
@@ -154,7 +303,7 @@
             <label>Steering sensitivity <output id="steering-sensitivity-value">1.0x</output><input id="steering-sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
             <label>Steering cap <output id="steering-cap-value">90%</output><input id="steering-cap" type="range" min="35" max="90" step="1" value="90" /></label>
           </div>
-          <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" checked /> Limit steering to road curve</label>
+          <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" /> Strict road-curve steering limiter (beginner)</label>
           <label class="check-row settings-check"><input id="invert-steering" type="checkbox" /> Invert steering</label>
           <label class="check-row settings-check"><input id="abs-enabled" type="checkbox" checked /> ABS</label>
           <label class="check-row settings-check"><input id="billboards-enabled" type="checkbox" checked /> Billboards</label>
@@ -163,23 +312,65 @@
           <summary>Key bindings</summary>
           <p class="setup-help">Click a field, then press a key</p>
           <div class="binding-grid">
-          <label>Throttle<input data-bind="throttle" readonly /></label>
-          <label>Brake<input data-bind="brake" readonly /></label>
-          <label>Steer left<input data-bind="steerLeft" readonly /></label>
-          <label>Steer right<input data-bind="steerRight" readonly /></label>
-          <label>Clutch<input data-bind="clutch" readonly /></label>
-          <label>Shift up<input data-bind="shiftUp" readonly /></label>
-          <label>Shift down<input data-bind="shiftDown" readonly /></label>
-          <label>Camera<input data-bind="camera" readonly /></label>
-          <label>Mute<input data-bind="mute" readonly /></label>
-          <label>Pause<input data-bind="pause" readonly /></label>
+            <label>Throttle<input data-bind="throttle" readonly /></label>
+            <label>Brake<input data-bind="brake" readonly /></label>
+            <label>Steer left<input data-bind="steerLeft" readonly /></label>
+            <label>Steer right<input data-bind="steerRight" readonly /></label>
+            <label>Clutch<input data-bind="clutch" readonly /></label>
+            <label>Shift up<input data-bind="shiftUp" readonly /></label>
+            <label>Shift down<input data-bind="shiftDown" readonly /></label>
+            <label>Handbrake<input data-bind="handbrake" readonly /></label>
+            <label>Engine<input data-bind="engine" readonly /></label>
+            <label>Camera<input data-bind="camera" readonly /></label>
+            <label>Mute<input data-bind="mute" readonly /></label>
+            <label>Pause<input data-bind="pause" readonly /></label>
           </div>
         </details>
-        <div class="settings-actions">
+        <details class="menu-section">
+          <summary>Map (next run)</summary>
+          <div class="settings-grid">
+            <label class="select-setting">Biome <select id="pause-map-biome"></select></label>
+            <label class="select-setting">Weather <select id="pause-map-weather"></select></label>
+            <label class="select-setting">Time of day <select id="pause-map-time-of-day"></select></label>
+            <label>Curviness <output id="pause-map-curviness-value">5</output><input id="pause-map-curviness" type="range" min="0" max="10" value="5" /></label>
+            <label>Hilliness <output id="pause-map-hilliness-value">4</output><input id="pause-map-hilliness" type="range" min="0" max="10" value="4" /></label>
+            <label class="select-setting">Quality <select id="pause-map-quality"></select></label>
+            <label class="check-row settings-check"><input id="pause-map-weather-grip" type="checkbox" /> Weather affects grip</label>
+          </div>
+          <p class="setup-help" style="margin-top:6px;">Changes apply to the next drive.</p>
+        </details>
+        <div id="settings-actions" class="settings-actions">
           <button id="settings-back" class="secondary">Back</button>
         </div>
       </section>
     </div>
+
+    <!-- ============ FEEDBACK / BUG REPORT MODAL ============ -->
+    <div id="feedback-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+      <section class="panel feedback-panel">
+        <p class="eyebrow">SEND TO DEVELOPER</p>
+        <h2 id="feedback-title">Report / Feedback</h2>
+        <form id="feedback-form">
+          <div class="feedback-kinds" role="radiogroup" aria-label="Report type">
+            <label><input type="radio" name="feedback-kind" value="bug" checked /> Bug</label>
+            <label><input type="radio" name="feedback-kind" value="feedback" /> Feedback</label>
+            <label><input type="radio" name="feedback-kind" value="idea" /> Idea</label>
+          </div>
+          <label class="field-label" for="feedback-message">What happened or what should change?</label>
+          <textarea id="feedback-message" rows="4" maxlength="1000" placeholder="Describe the issue, car, or idea..." required></textarea>
+          <div class="feedback-meta">
+            <span id="feedback-char-count">0 / 1000</span>
+            <span>IPv4 &amp; current car/map are attached automatically</span>
+          </div>
+          <p id="feedback-status" class="feedback-status" aria-live="polite"></p>
+          <div class="feedback-actions">
+            <button id="feedback-cancel" type="button" class="secondary">Cancel</button>
+            <button id="feedback-submit" type="submit" class="primary">Send report</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

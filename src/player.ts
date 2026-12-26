@@ -7,6 +7,7 @@ import { createPlayerModel, VEHICLE_RIDE_HEIGHT } from './vehicles';
 import {
   setBrakeLights,
   setCarWheels,
+  setReverseLights,
   disposeModelResources,
   setModelPaint,
 } from './car-models';
@@ -18,8 +19,8 @@ const WHEELBASE = 2.6;
 const MAX_STEER_ANGLE_LOW_SPEED = 0.52;
 const MAX_STEER_ANGLE_HIGH_SPEED = 0.2;
 const MAX_STEER_SPEED = 40;
-const STEER_RETURN_RESPONSE = 12;
-const MIN_STEERING_GRIP_SCALE = 0.35;
+const STEER_RETURN_RESPONSE = 14;
+const MIN_STEERING_GRIP_SCALE = 0.5;
 const MAX_ROAD_STEER_ANGLE = Math.atan(WHEELBASE * MAX_ROAD_CURVATURE);
 export const PLAYER_LENGTH = 4.4;
 export const PLAYER_WIDTH = 1.9;
@@ -50,7 +51,7 @@ export function steeringFromButtons(left: boolean, right: boolean): number {
 }
 
 export function maxSteerAngle(speed: number): number {
-  const speedFactor = THREE.MathUtils.clamp(speed / MAX_STEER_SPEED, 0, 1);
+  const speedFactor = THREE.MathUtils.clamp(Math.abs(speed) / MAX_STEER_SPEED, 0, 1);
   return THREE.MathUtils.lerp(
     MAX_STEER_ANGLE_LOW_SPEED,
     MAX_STEER_ANGLE_HIGH_SPEED,
@@ -152,6 +153,7 @@ export class PlayerCar {
   private readonly flameLives = new Float32Array(8);
   private readonly flameMaxLives = new Float32Array(8);
   private flameCursor = 0;
+  private weatherGripMultiplier = 1;
 
   constructor(private readonly scene: THREE.Scene, private readonly track: LoopTrack, drivetrain: Drivetrain) {
     this.drivetrain = drivetrain;
@@ -164,6 +166,14 @@ export class PlayerCar {
 
   get length(): number { return this.vehicleSpec?.lengthM ?? PLAYER_LENGTH; }
   get width(): number { return this.vehicleSpec?.widthM ?? PLAYER_WIDTH; }
+
+  setWeatherGrip(multiplier: number): void {
+    this.weatherGripMultiplier = Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
+  }
+
+  get weatherGrip(): number {
+    return this.weatherGripMultiplier;
+  }
 
   setVehicle(spec: CarSpec | null, color = spec?.color ?? this.paintColor): void {
     const version = ++this.vehicleVersion;
@@ -241,7 +251,7 @@ export class PlayerCar {
   update(dt: number, steer: number, input: DriveInput): void {
     this.respawnedThisFrame = false;
     const road = this.track.sample(this.progress, this.lateral);
-    const surfaceGrip = this.offRoad ? OFF_ROAD_GRIP : 1;
+    const surfaceGrip = (this.offRoad ? OFF_ROAD_GRIP : 1) * this.weatherGripMultiplier;
     const previousSpeed = this.drivetrain.speed;
     this.drivetrain.update(dt, input, road.pitch, surfaceGrip, this.offRoad ? 4 : 1);
 
@@ -292,7 +302,7 @@ export class PlayerCar {
     this.lateral = nearest.lateral;
     this.offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - this.width / 2;
     this.offRoadTime = this.offRoad ? this.offRoadTime + dt : 0;
-    this.distance += speed * dt;
+    this.distance += Math.abs(speed) * dt;
 
     if (this.offRoadTime >= RESPAWN_DELAY && Math.abs(this.lateral) > RESPAWN_DISTANCE) {
       this.respawn();
@@ -301,7 +311,7 @@ export class PlayerCar {
     const pitchTarget = this.track.sample(this.progress, this.lateral).pitch;
     this.pitch += (pitchTarget - this.pitch) * (1 - Math.exp(-6 * dt));
     this.place();
-    this.updateVisuals(dt, input, previousSpeed, steer);
+    this.updateVisuals(dt, input, previousSpeed, steerAngle);
   }
 
   rebase(shift: THREE.Vector3): void {
@@ -337,34 +347,12 @@ export class PlayerCar {
     this.z = 0;
     this.heading = 0;
     this.pitch = 0;
-    this.drivetrain.speed = 0;
-    this.drivetrain.rpm = this.drivetrain.idleRpm;
-    this.drivetrain.gear = this.drivetrain.transmissionKind === 'manual' ? 0 : 1;
-    this.drivetrain.stalled = false;
-    this.drivetrain.shiftTimer = 0;
-    this.drivetrain.shiftCutTimer = 0;
-    this.drivetrain.wheelSlipRatio = 0;
-    this.drivetrain.status = 'ok';
-    this.drivetrain.slipRpm = 0;
-    this.drivetrain.boost = 0;
-    this.drivetrain.blowOff = false;
-    this.drivetrain.blowOffEvent = false;
-    this.drivetrain.resetExhaustState();
-    this.drivetrain.events.length = 0;
+    this.drivetrain.reset();
     this.snapToRoad(SAME_DIRECTION_LANE_OFFSETS[0]);
   }
 
   private respawn(): void {
-    this.drivetrain.speed = 0;
-    this.drivetrain.rpm = this.drivetrain.idleRpm;
-    this.drivetrain.gear = this.drivetrain.transmissionKind === 'manual' ? 0 : 1;
-    this.drivetrain.stalled = false;
-    this.drivetrain.shiftTimer = 0;
-    this.drivetrain.shiftCutTimer = 0;
-    this.drivetrain.boost = 0;
-    this.drivetrain.blowOff = false;
-    this.drivetrain.blowOffEvent = false;
-    this.drivetrain.resetExhaustState();
+    this.drivetrain.reset();
     this.smoothedSteer = 0;
     this.offRoadTime = 0;
     this.respawnedThisFrame = true;
@@ -401,17 +389,19 @@ export class PlayerCar {
     this.mesh.quaternion.setFromRotationMatrix(orientation);
   }
 
-  private updateVisuals(dt: number, input: DriveInput, previousSpeed: number, steer: number): void {
+  private updateVisuals(dt: number, input: DriveInput, previousSpeed: number, steerAngle: number): void {
     const speed = this.drivetrain.speed;
     this.wheelSpinAngle += speed / Math.max(0.1, this.drivetrain.wheelRadiusM) * dt;
-    setCarWheels(this.mesh, this.wheelSpinAngle, steer * 0.32);
-    setBrakeLights(this.mesh, input.brake > 0.05);
+    // Clamp displayed wheel turn to realistic ±0.48 rad and use smoothed physical steerAngle!
+    setCarWheels(this.mesh, this.wheelSpinAngle, THREE.MathUtils.clamp(steerAngle, -0.48, 0.48));
+    setBrakeLights(this.mesh, input.brake > 0.05 || (input.handbrake ?? 0) > 0.05);
+    setReverseLights(this.mesh, this.drivetrain.gear === -1);
 
     const body = this.mesh.getObjectByName('bodyMotion');
     if (body) {
       const acceleration = dt > 0 ? (speed - previousSpeed) / dt : 0;
       const pitchTarget = THREE.MathUtils.clamp(-acceleration * 0.0025, -0.055, 0.055);
-      const rollTarget = THREE.MathUtils.clamp(-steer * speed * speed * 0.000035, -0.065, 0.065);
+      const rollTarget = THREE.MathUtils.clamp(-steerAngle * speed * speed * 0.00008, -0.065, 0.065);
       const blend = 1 - Math.exp(-8 * dt);
       body.rotation.x += (pitchTarget - body.rotation.x) * blend;
       body.rotation.z += (rollTarget - body.rotation.z) * blend;

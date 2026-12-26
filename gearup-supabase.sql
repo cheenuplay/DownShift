@@ -59,6 +59,26 @@ create table if not exists public.rate_limits (
 );
 
 -- ============================================================
+-- 5. feedback : player feedback and bug reports (identified by IPv4)
+--    Tags and status are managed by the developer from /dev.
+-- ============================================================
+create table if not exists public.feedback (
+  id          bigint generated always as identity primary key,
+  kind        text        not null check (kind in ('feedback', 'bug', 'idea')),
+  message     text        not null check (char_length(message) between 1 and 1000),
+  ip_v4       inet        check (ip_v4 is null or family(ip_v4) = 4),
+  client_id   uuid,
+  vehicle_id  text        check (vehicle_id is null or char_length(vehicle_id) <= 64),
+  map_code    text        check (map_code is null or char_length(map_code) <= 128),
+  tags        text[]      not null default '{}'::text[],
+  status      text        not null default 'open' check (status in ('open', 'reviewed', 'resolved')),
+  created_at  timestamptz not null default now()
+);
+create index if not exists feedback_created_at_idx on public.feedback (created_at desc);
+create index if not exists feedback_ip_idx         on public.feedback (ip_v4);
+create index if not exists feedback_tags_idx       on public.feedback using gin (tags);
+
+-- ============================================================
 -- Convenience view: bans that are in force right now
 -- ============================================================
 create or replace view public.active_bans
@@ -209,6 +229,7 @@ as $$
     'seeds_24h',            (select count(*) from public.seed_log where created_at >= now() - interval '24 hours'),
     'unknown_ip_seeds',     (select count(*) from public.seed_log where ip_v4 is null),
     'active_bans',          (select count(*) from public.active_bans),
+    'open_feedback',        (select count(*) from public.feedback where status = 'open'),
     'active_window_seconds',(select extract(epoch from p_active_window)::int)
   );
 $$;
@@ -220,12 +241,13 @@ alter table public.seed_log     enable row level security;
 alter table public.heartbeat    enable row level security;
 alter table public.banned_ips   enable row level security;
 alter table public.rate_limits  enable row level security;
+alter table public.feedback     enable row level security;
 
 revoke all on table public.seed_log, public.heartbeat, public.banned_ips,
-                    public.rate_limits, public.active_bans
+                    public.rate_limits, public.feedback, public.active_bans
   from public, anon, authenticated;
 grant all on table public.seed_log, public.heartbeat, public.banned_ips,
-                   public.rate_limits, public.active_bans
+                   public.rate_limits, public.feedback, public.active_bans
   to service_role;
 
 revoke all on function

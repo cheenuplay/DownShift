@@ -40,6 +40,7 @@ export interface DriveInput {
   throttle: number;    // 0..1
   brake: number;       // 0..1
   clutch: number;      // 0 = pedal up, 1 = fully pressed
+  handbrake?: number;  // 0..1
 }
 
 export type DriveStatus = 'ok' | 'wheelspin' | 'lockup' | 'revlimit' | 'stalled';
@@ -60,6 +61,7 @@ export class Drivetrain {
   speed = 0;                 // m/s
   rpm = IDLE_RPM;
   gear = 0;                  // 0 = neutral, 1..6
+  engineOn = true;
   stalled = false;
   shiftTimer = 0;            // seconds of auto-clutch left (assist mode)
   status: DriveStatus = 'ok';
@@ -79,6 +81,7 @@ export class Drivetrain {
   private exhaustHeat = 0;
   private pendingShiftDirection: -1 | 0 | 1 = 0;
   private holdAutoDownshiftAfterCrash = false;
+  private autoDownshiftArmedAfterCrash = false;
   private exhaustState: ExhaustFrameState = {
     overrun: false,
     heat: 0,
@@ -108,6 +111,7 @@ export class Drivetrain {
     this.speed = 0;
     this.rpm = this.idleRpm;
     this.gear = 0;
+    this.engineOn = true;
     this.stalled = false;
     this.shiftTimer = 0;
     this.status = 'ok';
@@ -121,6 +125,7 @@ export class Drivetrain {
     this.wheelSlipRatio = 0;
     this.shiftCutTimer = 0;
     this.holdAutoDownshiftAfterCrash = false;
+    this.autoDownshiftArmedAfterCrash = false;
     this.resetExhaustState();
   }
 
@@ -139,6 +144,10 @@ export class Drivetrain {
   }
 
   overallRatio(gear: number): number {
+    if (gear === -1) {
+      if (this.stats.preset) return 3.4 * this.stats.preset.finalDrive;
+      return (gearingRatios(this.stats.redline, this.stats.gearing ?? 1)[1] ?? 12) * 0.95;
+    }
     if (gear < 1 || gear > this.gearCount) return 0;
     if (this.stats.preset) {
       return this.stats.preset.gearRatios[gear - 1] * this.stats.preset.finalDrive;
@@ -162,10 +171,18 @@ export class Drivetrain {
     };
   }
 
-  /** dir +1 = up, -1 = down. Returns true if the shift happened. */
+  /** dir +1 = up, -1 = down. Supports Reverse (-1), Neutral (0), and 1..maxGear. Returns true if the shift happened. */
   shift(dir: 1 | -1, clutchHeld: boolean): boolean {
     const next = this.gear + dir;
-    if (next < 0 || next > this.maxGear) return false;
+    if (next < -1 || next > this.maxGear) return false;
+    if (next === -1 && this.speed > 2.5) {
+      this.events.push('Slow down to shift into Reverse');
+      return false;
+    }
+    if (this.gear === -1 && next === 0 && this.speed < -2.5) {
+      this.events.push('Brake before shifting out of Reverse');
+      return false;
+    }
     if (this.transmissionKind === 'manual' && !this.clutchAssist && !clutchHeld) {
       this.events.push('Grind! Hold the clutch to shift');
       return false;
@@ -173,6 +190,7 @@ export class Drivetrain {
     this.gear = next;
     this.pendingShiftDirection = dir;
     this.holdAutoDownshiftAfterCrash = false;
+    this.autoDownshiftArmedAfterCrash = false;
     if (this.transmissionKind === 'manual') {
       if (this.clutchAssist) this.shiftTimer = 0.3;
     } else {
@@ -190,7 +208,34 @@ export class Drivetrain {
   }
 
   notifyCrash(): void {
-    if (this.transmissionKind !== 'manual') this.holdAutoDownshiftAfterCrash = true;
+    if (this.transmissionKind !== 'manual') {
+      this.holdAutoDownshiftAfterCrash = true;
+      this.autoDownshiftArmedAfterCrash = false;
+    }
+  }
+
+  toggleEngine(clutch = 0): void {
+    if (this.engineOn) {
+      this.engineOn = false;
+      this.stalled = false;
+      this.rpm = 0;
+      this.boost = 0;
+      this.blowOff = false;
+      this.events.push('Engine off');
+      return;
+    }
+
+    if (this.gear !== 0 && clamp01(clutch) <= 0.97) {
+      this.events.push('Hold clutch or select neutral to start');
+      return;
+    }
+
+    this.engineOn = true;
+    this.stalled = false;
+    this.status = 'ok';
+    this.rpm = this.idleRpm;
+    this.boost = 0;
+    this.events.push('Engine started');
   }
 
   update(dt: number, input: DriveInput, grade = 0, surfaceGrip = 1, rollingMultiplier = 1): void {
@@ -199,8 +244,16 @@ export class Drivetrain {
     const s = this.stats;
     const thr = clamp01(input.throttle);
     const brk = clamp01(input.brake);
+    const hbrk = clamp01(input.handbrake ?? 0);
     const pedal = clamp01(input.clutch);
-    if (thr > 0.05) this.holdAutoDownshiftAfterCrash = false;
+    if (this.holdAutoDownshiftAfterCrash) {
+      if (thr < 0.05) this.autoDownshiftArmedAfterCrash = true;
+      else if (this.autoDownshiftArmedAfterCrash) {
+        this.holdAutoDownshiftAfterCrash = false;
+        this.autoDownshiftArmedAfterCrash = false;
+      }
+    }
+    const wasStalled = this.stalled;
     const previousThrottle = this.previousThrottle;
     const previousRpm = this.previousRpm;
     let shiftEvent = this.pendingShiftDirection;
@@ -213,15 +266,17 @@ export class Drivetrain {
     this.wheelSlipRatio = Math.max(0, this.wheelSlipRatio * Math.exp(-dt / 0.16));
 
     const manual = this.transmissionKind === 'manual';
+    const reversing = this.gear === -1;
     const clutchPedal = manual && this.clutchAssist && this.shiftTimer > 0 ? 1 : (manual ? pedal : 0);
     const engagement = 1 - clutchPedal;
+    const absSpeed = Math.abs(this.speed);
     let ratio = this.overallRatio(this.gear);
     let wheelRpm = ratio > 0
-      ? (this.speed / this.wheelRadiusM) * ratio * 9.549
+      ? (absSpeed / this.wheelRadiusM) * ratio * 9.549
       : 0;
     if (!manual && this.gear > 0 && this.shiftCutTimer <= 0) {
       const shiftUpRpm = s.redline * (this.transmissionKind === 'dct' ? 0.96 : 0.92);
-      if (wheelRpm >= shiftUpRpm && this.gear < this.maxGear) {
+      if (Math.max(wheelRpm, this.rpm) >= shiftUpRpm && this.gear < this.maxGear) {
         this.gear += 1;
         this.shiftCutTimer = (s.preset?.transmission.shiftTimeMs ?? 0) / 1000;
         shiftEvent = 1;
@@ -235,23 +290,25 @@ export class Drivetrain {
         shiftEvent = -1;
       }
       ratio = this.overallRatio(this.gear);
-      wheelRpm = ratio > 0 ? (this.speed / this.wheelRadiusM) * ratio * 9.549 : 0;
+      wheelRpm = ratio > 0 ? (absSpeed / this.wheelRadiusM) * ratio * 9.549 : 0;
     }
-    this.slipRpm = this.gear > 0 ? this.rpm - wheelRpm : 0;
+    this.slipRpm = this.gear !== 0 ? this.rpm - wheelRpm : 0;
 
     if (this.stalled) {
       this.status = 'stalled';
       this.rpm = 0;
-      if (this.gear === 0 || clutchPedal > 0.97) {
-        this.stalled = false;
-        this.rpm = this.idleRpm;
-        this.events.push('Engine restarted');
-      }
     }
 
     const engineType = s.preset?.aspiration ?? s.engineType;
     const turbo = engineType === 'turbo'
-      ? updateTurbo(this.boost, thr, this.rpm, s.redline, dt, s.preset?.turbo?.spoolTimeS)
+      ? updateTurbo(
+        this.boost,
+        this.engineOn ? thr : 0,
+        this.rpm,
+        s.redline,
+        dt,
+        s.preset?.turbo?.spoolTimeS,
+      )
       : { boost: 0, blowOff: false };
     this.boost = turbo.boost;
     if (turbo.blowOff && !this.blowOff) {
@@ -261,7 +318,7 @@ export class Drivetrain {
     this.blowOff = turbo.blowOff;
 
     let engineTorque = 0;
-    if (!this.stalled) {
+    if (this.engineOn && !this.stalled) {
       const x = this.rpm / s.redline;
       const curve = engineType === 'turbo'
         ? Math.max(0.55, 0.82 + 0.18 * clamp01(x))
@@ -279,21 +336,32 @@ export class Drivetrain {
       if (thr < 0.05 && this.rpm < this.idleRpm) {
         engineTorque += Math.min(this.peakTorque * 0.25, (this.idleRpm - this.rpm) * 0.15);
       }
+      if (
+        this.gear !== 0 &&
+        thr > 0 &&
+        this.rpm < this.idleRpm &&
+        (!manual || this.clutchAssist)
+      ) {
+        const idleTorque = s.preset
+          ? torqueAtRpm(s.preset, this.idleRpm, this.boost)
+          : this.peakTorque * 0.58;
+        engineTorque = Math.max(engineTorque, idleTorque * thr);
+      }
     }
 
     let clutchTorque = 0;
     let locked = false;
-    if (!this.stalled) {
+    if (this.engineOn && !this.stalled) {
       let effectiveEngagement = engagement;
-      if (manual && this.clutchAssist && this.gear > 0 && this.gear <= 2 && wheelRpm < this.idleRpm) {
+      if (manual && this.clutchAssist && this.gear !== 0 && this.gear <= 2 && wheelRpm < this.idleRpm) {
         effectiveEngagement *= 0.55;
       }
-      if (!manual && this.gear > 0 && this.speed < 4) {
-        effectiveEngagement *= Math.max(thr > 0 ? 0.18 : 0.02, clamp(this.speed / 4, 0, 1));
+      if (!manual && this.gear !== 0 && absSpeed < 4) {
+        effectiveEngagement *= Math.max(thr > 0 ? 0.45 : 0.02, clamp(absSpeed / 4, 0, 1));
       }
       const capacity = this.peakTorque * 2.2 * effectiveEngagement * effectiveEngagement;
       const slip = this.rpm - wheelRpm;
-      if (this.gear > 0 && effectiveEngagement > 0.02) {
+      if (this.gear !== 0 && effectiveEngagement > 0.02) {
         if (wheelRpm > s.redline * 1.25) {
           this.stalled = true;
           this.rpm = 0;
@@ -301,7 +369,7 @@ export class Drivetrain {
           this.events.push('Engine blown by over-rev!');
         } else if (
           effectiveEngagement > 0.97 &&
-          this.speed < 2 &&
+          absSpeed < 2 &&
           manual &&
           Math.abs(thr) < 0.2
         ) {
@@ -342,6 +410,11 @@ export class Drivetrain {
       }
     } else {
       this.slipRpm = 0;
+      this.rpm = 0;
+    }
+    if (this.stalled && !wasStalled) {
+      this.engineOn = false;
+      this.speed *= 0.6;
     }
 
     const rearFraction = s.preset ? 1 - s.preset.frontWeightFrac : 0.48;
@@ -369,8 +442,8 @@ export class Drivetrain {
     }
     if (this.wheelSlipRatio < 0.0001) this.wheelSlipRatio = 0;
 
-    const drag = airDragForce(this.speed, s.preset?.cdA ?? 0.72);
-    const rolling = this.speed > 0.05
+    const drag = airDragForce(absSpeed, s.preset?.cdA ?? 0.72);
+    const rolling = absSpeed > 0.05
       ? rollingResistanceForce(s.massKg, rollingMultiplier)
       : 0;
     const frontFraction = s.preset?.frontWeightFrac ?? 0.52;
@@ -378,21 +451,40 @@ export class Drivetrain {
     const brakeLimit = s.grip * surfaceGrip * frontLoad;
     const frontShare = Math.max(0.55, 1 - lateralFraction * 0.75);
     const usableBrakeLimit = brakeLimit * frontShare;
-    let braking = this.speed > 0 ? brk * usableBrakeLimit : 0;
-    if (braking > brakeLimit) braking = brakeLimit;
+    const rearBrakeLimit = s.grip * surfaceGrip * rearStaticLoad;
+    let braking = absSpeed > 0.01
+      ? brk * usableBrakeLimit + hbrk * rearBrakeLimit
+      : 0;
+    if (braking > brakeLimit + rearBrakeLimit) braking = brakeLimit + rearBrakeLimit;
     if (brk > 0.05 && braking >= usableBrakeLimit * 0.98 && !this.abs) {
       this.status = 'lockup';
       braking *= 0.9;
     }
-    if (s.preset?.speedLimiterKmh !== undefined && force > 0) {
-      const limiter = clamp((s.preset.speedLimiterKmh - this.kmh) / 5, 0, 1);
-      force *= limiter;
+    if (reversing) {
+      // Softly cap reverse speed at ~45 km/h (12.5 m/s) for controllable backing up
+      const revCap = clamp((12.5 - absSpeed) / 2.5, 0, 1);
+      force *= revCap;
+      const gradeForce = s.massKg * GRAVITY * Math.sin(Number.isFinite(grade) ? grade : 0);
+      const massEff = effectiveMass(s.massKg, ratio);
+      const revAccel = (force - drag - rolling - braking + gradeForce) / massEff;
+      this.speed = Math.min(0, this.speed - revAccel * dt);
+    } else {
+      if (s.preset?.speedLimiterKmh !== undefined && force > 0) {
+        const limiter = clamp((s.preset.speedLimiterKmh - this.kmh) / 5, 0, 1);
+        force *= limiter;
+      }
+      const gradeForce = s.massKg * GRAVITY * Math.sin(Number.isFinite(grade) ? grade : 0);
+      const massEff = effectiveMass(s.massKg, ratio);
+      const acceleration = (force - drag - rolling - braking - gradeForce) / massEff;
+      if (this.speed < 0 && this.gear === 0) {
+        // Coasting backwards in neutral: drag/brakes bring speed cleanly back to 0
+        const decel = (drag + rolling + braking - gradeForce) / massEff;
+        this.speed = Math.min(0, this.speed + decel * dt);
+      } else {
+        this.speed = Math.max(0, this.speed + acceleration * dt);
+      }
     }
-    const gradeForce = s.massKg * GRAVITY * Math.sin(Number.isFinite(grade) ? grade : 0);
-    const massEff = effectiveMass(s.massKg, ratio);
-    const acceleration = (force - drag - rolling - braking - gradeForce) / massEff;
-    this.speed = Math.max(0, this.speed + acceleration * dt);
-    this.slipRpm = this.gear > 0 ? this.rpm - wheelRpm : 0;
+    this.slipRpm = this.gear !== 0 ? this.rpm - wheelRpm : 0;
     if (this.status === 'revlimit' && this.lastReportedStatus !== 'revlimit') {
       this.events.push('REV LIMIT!');
     } else if (this.status === 'wheelspin' && this.lastReportedStatus !== 'wheelspin') {

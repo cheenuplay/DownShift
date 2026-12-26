@@ -71,6 +71,7 @@ export class EngineAudio {
   private intakeGain: GainNode | null = null;
   private transmissionGain: GainNode | null = null;
   private whistleGain: GainNode | null = null;
+  private weatherGain: GainNode | null = null;
   private readonly exhaustScheduler = new ExhaustPopScheduler();
   private readonly exhaustSources = new Set<AudioScheduledSourceNode>();
   private readonly customEngineSamples: EngineSample[] = [];
@@ -204,6 +205,16 @@ export class EngineAudio {
     transmissionFilter.connect(this.transmissionGain);
     this.transmissionGain.connect(this.effectsBus);
     transmissionOscillator.start();
+
+    const weatherFilter = context.createBiquadFilter();
+    weatherFilter.type = 'bandpass';
+    weatherFilter.frequency.value = 3200;
+    weatherFilter.Q.value = 1.2;
+    this.weatherGain = context.createGain();
+    this.weatherGain.gain.value = 0;
+    noiseSource.connect(weatherFilter);
+    weatherFilter.connect(this.weatherGain);
+    this.weatherGain.connect(this.effectsBus);
 
     const whistleOscillator = context.createOscillator();
     this.whistleOscillator = whistleOscillator;
@@ -361,6 +372,29 @@ export class EngineAudio {
       this.exhaustScheduler.cancel();
       this.stopExhaustVoices();
     }
+  }
+
+  setWeatherAmbience(weather: string, intensity: number): void {
+    if (!this.weatherGain) return;
+    const level = Math.max(0, Math.min(1, intensity));
+    let base = 0;
+    switch (weather) {
+      case 'rain':
+        base = 0.14;
+        break;
+      case 'heavy-rain':
+        base = 0.26;
+        break;
+      case 'snowfall':
+        base = 0.06;
+        break;
+      case 'fog':
+        base = 0.02;
+        break;
+      default:
+        base = 0;
+    }
+    this.weatherGain.gain.setTargetAtTime(base * level, this.context?.currentTime ?? 0, 0.1);
   }
 
   setVehicle(spec: CarSpec | null): void {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
 import { CAR_PRESETS, getCarPreset } from './car-presets';
+import { calculatePresetSummary } from './vehicle-dynamics';
 
 const stats = { hp: 200, massKg: 1200, redline: 7000, finalDrive: 3.7, grip: 1 };
 
@@ -57,7 +58,37 @@ describe('Drivetrain', () => {
     car.gear = 6;
     for (let i = 0; i < 5; i += 1) car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
     expect(car.stalled).toBe(true);
+    expect(car.engineOn).toBe(false);
     expect(car.events).toContain('STALLED! Press clutch');
+  });
+
+  it('restarts a stalled engine only in neutral or with the clutch held', () => {
+    const car = new Drivetrain(stats);
+    car.gear = 6;
+    for (let i = 0; i < 5; i += 1) car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    expect(car.engineOn).toBe(false);
+
+    car.toggleEngine();
+    expect(car.engineOn).toBe(false);
+    expect(car.events).toContain('Hold clutch or select neutral to start');
+
+    car.toggleEngine(1);
+    expect(car.engineOn).toBe(true);
+    expect(car.stalled).toBe(false);
+    expect(car.rpm).toBe(car.idleRpm);
+  });
+
+  it('supports manually turning the engine off and starting it again in neutral', () => {
+    const car = new Drivetrain(stats);
+    car.toggleEngine();
+    expect(car.engineOn).toBe(false);
+    car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
+    expect(car.rpm).toBe(0);
+    expect(car.speed).toBe(0);
+
+    car.toggleEngine();
+    expect(car.engineOn).toBe(true);
+    expect(car.rpm).toBe(car.idleRpm);
   });
 
   it('activates the rev limiter when held in first past redline', () => {
@@ -76,9 +107,26 @@ describe('Drivetrain', () => {
     car.speed = 150 / 3.6;
     for (let gear = 6; gear > 1; gear -= 1) expect(car.shift(-1, true)).toBe(true);
     expect(car.gear).toBe(1);
+    const speedBeforeBlowup = car.speed;
+    for (let i = 0; i < 60 && !car.stalled; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    }
+    expect(car.stalled).toBe(true);
+    expect(car.speed).toBeLessThan(speedBeforeBlowup * 0.75);
     for (let i = 0; i < 120; i += 1) car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
     expect(car.stalled).toBe(true);
+    expect(car.engineOn).toBe(false);
     expect(car.events).toContain('Engine blown by over-rev!');
+    car.toggleEngine(1);
+    expect(car.engineOn).toBe(true);
+    expect(car.rpm).toBe(car.idleRpm);
+  });
+
+  it('uses the handbrake to slow the car', () => {
+    const car = new Drivetrain(stats);
+    car.speed = 20;
+    car.update(0.1, { throttle: 0, brake: 0, clutch: 1, handbrake: 1 });
+    expect(car.speed).toBeLessThan(19.6);
   });
 
   it('rejects a clutchless shift without assist and reports a grind', () => {
@@ -114,26 +162,68 @@ describe('Drivetrain', () => {
     expect(car.speed).toBeGreaterThanOrEqual(0);
   });
 
-  it('holds an automatic gear after a crash until the driver accelerates', () => {
+  it('holds an automatic gear after a crash until the driver releases and reapplies throttle', () => {
     const preset = getCarPreset('corvette-c8-z06');
     if (!preset) throw new Error('Corvette preset is missing');
+    const automaticPreset = {
+      ...preset,
+      transmission: { kind: 'auto' as const, shiftTimeMs: 200 },
+    };
     const car = new Drivetrain({
-      hp: preset.peakPowerHp,
-      massKg: preset.massKg,
-      redline: preset.redline,
-      grip: preset.grip,
-      preset,
+      hp: automaticPreset.peakPowerHp,
+      massKg: automaticPreset.massKg,
+      redline: automaticPreset.redline,
+      grip: automaticPreset.grip,
+      preset: automaticPreset,
     });
     car.gear = 5;
     car.speed = 40 / 3.6;
     car.crash(0);
     for (let i = 0; i < 30; i += 1) {
-      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+      car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
     }
     expect(car.gear).toBe(5);
 
+    car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+    expect(car.gear).toBe(5);
     car.update(1 / 60, { throttle: 0.4, brake: 0, clutch: 0 });
     expect(car.gear).toBe(4);
+  });
+
+  it('keeps runtime launches close to each preset 0-60 summary', () => {
+    for (const preset of CAR_PRESETS) {
+      const car = new Drivetrain({
+        hp: preset.peakPowerHp,
+        massKg: preset.massKg,
+        redline: preset.redline,
+        grip: preset.grip,
+        preset,
+      });
+      expect(car.shift(1, true)).toBe(true);
+      const step = 1 / 120;
+      const shiftRpm = Math.min(
+        preset.redline * 0.97,
+        Math.max(preset.peakPowerRpm, preset.redline * 0.82),
+      );
+      let elapsed = 0;
+      while (car.kmh < 96.56064 && elapsed < 30) {
+        if (
+          car.transmissionKind === 'manual' &&
+          car.gear < car.maxGear &&
+          car.rpm >= shiftRpm &&
+          car.shiftTimer <= 0
+        ) car.shift(1, true);
+        car.update(step, { throttle: 1, brake: 0, clutch: 0 });
+        elapsed += step;
+      }
+
+      const summary = calculatePresetSummary(preset).zeroTo60MphSeconds;
+      if (summary === null) throw new Error(`${preset.id} did not reach 60 mph in its summary`);
+      expect(
+        elapsed,
+        `${preset.id}: ${car.kmh.toFixed(1)} km/h, ${car.rpm.toFixed(0)} rpm, gear ${car.gear}, ${car.status}`,
+      ).toBeLessThanOrEqual(summary * 1.2);
+    }
   });
 
   it('pulls harder after a high-rpm clutch-in launch in second', () => {
@@ -267,30 +357,29 @@ describe('Drivetrain', () => {
     }
   });
 
-  it('keeps an automatic preset near idle at zero throttle and shifts within its gear count', () => {
-    const preset = getCarPreset('bmw-m4-competition');
-    if (!preset) throw new Error('BMW preset is missing');
-    const car = new Drivetrain({
-      hp: preset.peakPowerHp,
-      massKg: preset.massKg,
-      redline: preset.redline,
-      grip: preset.grip,
-      preset,
-    });
-    expect(car.gear).toBe(0);
-    expect(car.shift(1, false)).toBe(true);
-    for (let i = 0; i < 180; i += 1) {
-      car.update(1 / 60, { throttle: 0, brake: 0, clutch: 0 });
+  it('keeps the Corvette and BMW in manual mode and shifts only on driver input', () => {
+    for (const id of ['corvette-c8-z06', 'bmw-m4-competition']) {
+      const preset = getCarPreset(id);
+      if (!preset) throw new Error(`${id} preset is missing`);
+      const car = new Drivetrain({
+        hp: preset.peakPowerHp,
+        massKg: preset.massKg,
+        redline: preset.redline,
+        grip: preset.grip,
+        preset,
+      });
+      expect(car.transmissionKind).toBe('manual');
+      expect(car.gear).toBe(0);
+      expect(car.shift(1, true)).toBe(true);
+      car.speed = 3;
+      car.rpm = 2500;
+      for (let i = 0; i < 120; i += 1) {
+        car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
+      }
+      expect(car.gear).toBe(1);
+      expect(car.shift(1, true)).toBe(true);
+      expect(car.gear).toBe(2);
     }
-    expect(car.rpm).toBeLessThan(1500);
-    expect(car.boost).toBe(0);
-
-    for (let i = 0; i < 1800; i += 1) {
-      car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
-    }
-    expect(car.gear).toBeGreaterThan(1);
-    expect(car.gear).toBeLessThanOrEqual(preset.gearRatios.length);
-    expect(car.speed).toBeLessThanOrEqual((preset.speedLimiterKmh ?? Infinity) / 3.6 + 1);
   });
 
   it('uses the preset tire radius, final drive, and full variable gear range', () => {
@@ -309,5 +398,29 @@ describe('Drivetrain', () => {
     expect(car.overallRatio(9)).toBe(0);
     expect(car.wheelRadiusM).toBeGreaterThan(0.3);
     expect(car.wheelRadiusM).toBeLessThan(0.4);
+  });
+
+  it('supports shifting into Reverse when stopped, drives backward, and blocks high-speed R shifts', () => {
+    const car = new Drivetrain(stats);
+    car.speed = 10;
+    expect(car.shift(-1, true)).toBe(false);
+    expect(car.events).toContain('Slow down to shift into Reverse');
+
+    car.speed = 0;
+    expect(car.shift(-1, true)).toBe(true);
+    expect(car.gear).toBe(-1);
+    for (let i = 0; i < 120; i += 1) {
+      car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
+    }
+    expect(car.speed).toBeLessThan(-3);
+    expect(car.speed).toBeGreaterThanOrEqual(-12.6);
+
+    // Braking slows reversing back toward 0, then shifting up returns to Neutral
+    for (let i = 0; i < 180; i += 1) {
+      car.update(1 / 60, { throttle: 0, brake: 1, clutch: 1 });
+    }
+    expect(Math.abs(car.speed)).toBeLessThan(0.5);
+    expect(car.shift(1, true)).toBe(true);
+    expect(car.gear).toBe(0);
   });
 });

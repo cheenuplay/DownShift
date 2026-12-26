@@ -2,6 +2,19 @@ import { type CarStats, Drivetrain } from './drivetrain';
 import { ClutchPedal } from './clutch-pedal';
 import { type EngineSoundMode } from './audio';
 import { steeringFromButtons } from './player';
+import type { MapSettings } from './map-settings';
+import {
+  BIOME_LABELS,
+  TIME_OF_DAY_LABELS,
+  WEATHER_LABELS,
+  SCENERY_DENSITY_LABELS,
+  QUALITY_LABELS,
+  MAP_PRESETS,
+  dailySeed,
+  mapGenerationSeed,
+} from './map-settings';
+import { encodeMapCode } from './map-code';
+import { generateRoutePreview, type RoutePreviewData } from './map-preview';
 import {
   CAR_PRESETS,
   CUSTOM_VEHICLE_ID,
@@ -19,10 +32,10 @@ import {
 
 type BindingAction =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'clutch'
-  | 'shiftUp' | 'shiftDown' | 'camera' | 'mute' | 'pause';
+  | 'shiftUp' | 'shiftDown' | 'camera' | 'mute' | 'pause' | 'handbrake' | 'engine';
 type CameraMode = 'chase' | 'hood';
 type VolumeChannel = 'master' | 'engine' | 'effects';
-const SETTINGS_STORAGE_KEY = 'gearUpDownShiftSettings';
+const SETTINGS_STORAGE_KEY = 'gearUpDownShiftSettingsV2';
 const VEHICLE_STORAGE_KEY = 'gearUpDownShiftVehicle';
 const PAINT_STORAGE_KEY = 'gearUpDownShiftPaints';
 const CUSTOM_PAINT_SWATCHES = [0xe4a544, 0xf2eee3, 0x202329, 0x2868a8, 0xaa2635, 0x879a90] as const;
@@ -41,7 +54,7 @@ interface SavedSettings {
 const savedSettings: SavedSettings = {
   invertSteering: false,
   steeringSensitivity: 1,
-  steeringCapEnabled: true,
+  steeringCapEnabled: false,
   steeringCapPercent: 90,
   engineSound: 'realistic',
   exhaustIntensity: 1,
@@ -60,6 +73,8 @@ const DEFAULT_KEY_BINDINGS: Record<BindingAction, string[]> = {
   camera: ['c'],
   mute: ['m'],
   pause: ['Escape', 'p'],
+  handbrake: ['h'],
+  engine: ['i'],
 };
 
 export const KEY_BINDINGS: Record<BindingAction, string[]> = structuredClone(DEFAULT_KEY_BINDINGS);
@@ -198,6 +213,7 @@ export interface Controls {
   steer: number;
   clutch: boolean;
   clutchPedal: number;
+  handbrake: boolean;
 }
 
 export interface UiActions {
@@ -209,6 +225,7 @@ export interface UiActions {
   quit(): void;
   setCameraMode(mode: CameraMode): void;
   toggleMute(): void;
+  toggleEngine(clutch: number): void;
   setVolume(channel: VolumeChannel, value: number): void;
   setSteeringSettings(
     invert: boolean,
@@ -224,6 +241,12 @@ export interface UiActions {
   setAbs(enabled: boolean): void;
   setBillboards(enabled: boolean): void;
   setVehicle(preset: CarSpec | null, color: number): void;
+  getMapSettings(): MapSettings;
+  updateMapSettings(partial: Partial<MapSettings>): void;
+  applyMapCode(code: string): boolean;
+  getGripMultiplier(): number;
+  updateRoutePreview(): void;
+  submitFeedback(kind: 'feedback' | 'bug' | 'idea', message: string): Promise<{ ok: boolean; message: string }>;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -232,7 +255,14 @@ const $ = <T extends HTMLElement>(id: string): T => {
   return element as T;
 };
 
-const controls: Controls = { throttle: false, brake: false, steer: 0, clutch: false, clutchPedal: 0 };
+const controls: Controls = {
+  throttle: false,
+  brake: false,
+  steer: 0,
+  clutch: false,
+  clutchPedal: 0,
+  handbrake: false,
+};
 const heldKeys = new Set<string>();
 const heldPointers = new Map<number, string>();
 const clutchPedal = new ClutchPedal();
@@ -285,6 +315,23 @@ export function initializeUi(
   const setup = $('setup');
   const menu = $('menu');
   const seed = $('road-seed') as HTMLInputElement;
+
+  // Wire sleek Garage / Tuning / World / Traffic tabs
+  const tabButtons = document.querySelectorAll<HTMLButtonElement>('[data-setup-tab]');
+  const tabPanes = document.querySelectorAll<HTMLElement>('[data-tab-pane]');
+  tabButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const target = button.dataset.setupTab;
+      tabButtons.forEach((btn) => {
+        const isActive = btn === button;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+      });
+      tabPanes.forEach((pane) => {
+        pane.classList.toggle('active', pane.dataset.tabPane === target);
+      });
+    });
+  });
   const vehicleSelect = $('vehicle-select') as HTMLSelectElement;
   const paintSwatches = $('paint-swatches');
   const customPaint = $('custom-paint') as HTMLInputElement;
@@ -320,6 +367,22 @@ export function initializeUi(
   ];
   const releaseOutputs = [$('clutch-release-value'), $('pause-clutch-release-value')];
   shiftHandler = (direction) => drivetrain.shift(direction, controls.clutch);
+  const setControlGlow = (action: string, active: boolean): void => {
+    document.querySelectorAll<HTMLElement>(
+      `[data-control="${action}"], [data-action="${action}"], [data-key-hint="${action}"]`,
+    ).forEach((element) => element.classList.toggle('active', active));
+    document.querySelectorAll<HTMLButtonElement>(`[data-action="${action}"]`).forEach((element) => {
+      element.setAttribute('aria-pressed', String(active));
+    });
+  };
+  const refreshKeyLabels = (): void => {
+    document.querySelectorAll<HTMLElement>('[data-key-label]').forEach((element) => {
+      const action = element.dataset.keyLabel;
+      if (isBindingAction(action)) {
+        element.textContent = KEY_BINDINGS[action].map(displayKey).join(' / ');
+      }
+    });
+  };
 
   const updateClutchRelease = (value: string): void => {
     const seconds = Number(value);
@@ -336,7 +399,14 @@ export function initializeUi(
     controls.brake = false;
     controls.steer = 0;
     controls.clutch = false;
+    controls.handbrake = false;
     clutchPedal.setHeld(false);
+    for (const action of [
+      'throttle', 'brake', 'steerLeft', 'steerRight', 'clutch',
+      'shiftUp', 'shiftDown', 'handbrake',
+    ]) {
+      setControlGlow(action, false);
+    }
   };
   const openPause = (): void => {
     if (!inputEnabled) return;
@@ -582,6 +652,371 @@ export function initializeUi(
   updateStats();
   $('start').textContent = 'Start in neutral';
 
+  // ---- Map settings (setup + pause) ----
+  const mapBiome = $('map-biome') as HTMLSelectElement;
+  const mapTimeOfDay = $('map-time-of-day') as HTMLSelectElement;
+  const mapHour = $('map-hour') as HTMLInputElement;
+  const mapHourValue = $('map-hour-value');
+  const mapTimePasses = $('map-time-passes') as HTMLInputElement;
+  const mapWeather = $('map-weather') as HTMLSelectElement;
+  const mapCurviness = $('map-curviness') as HTMLInputElement;
+  const mapCurvinessValue = $('map-curviness-value');
+  const mapHilliness = $('map-hilliness') as HTMLInputElement;
+  const mapHillinessValue = $('map-hilliness-value');
+  const mapScenery = $('map-scenery') as HTMLSelectElement;
+  const mapQuality = $('map-quality') as HTMLSelectElement;
+  const mapWeatherGrip = $('map-weather-grip') as HTMLInputElement;
+  const mapSeed = $('map-seed') as HTMLInputElement;
+  const mapRandomize = $('map-randomize') as HTMLButtonElement;
+  const mapDailySeed = $('map-daily-seed') as HTMLButtonElement;
+  const mapCopyCode = $('map-copy-code');
+  const mapPasteCode = $('map-paste-code');
+  const mapCodeInput = $('map-code') as HTMLInputElement;
+  const mapPresets = $('map-presets');
+  const mapGenerationToggle = $('map-generation-toggle') as HTMLInputElement;
+  const mapPreview = $('map-preview') as HTMLCanvasElement;
+
+  const pauseMapBiome = $('pause-map-biome') as HTMLSelectElement;
+  const pauseMapWeather = $('pause-map-weather') as HTMLSelectElement;
+  const pauseMapTimeOfDay = $('pause-map-time-of-day') as HTMLSelectElement;
+  const pauseMapCurviness = $('pause-map-curviness') as HTMLInputElement;
+  const pauseMapCurvinessValue = $('pause-map-curviness-value');
+  const pauseMapHilliness = $('pause-map-hilliness') as HTMLInputElement;
+  const pauseMapHillinessValue = $('pause-map-hilliness-value');
+  const pauseMapQuality = $('pause-map-quality') as HTMLSelectElement;
+  const pauseMapWeatherGrip = $('pause-map-weather-grip') as HTMLInputElement;
+
+  const fillSelect = (select: HTMLSelectElement, items: { value: string; label: string }[]): void => {
+    select.replaceChildren();
+    for (const item of items) {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      select.append(option);
+    }
+  };
+  fillSelect(mapBiome, Object.entries(BIOME_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(mapTimeOfDay, Object.entries(TIME_OF_DAY_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(mapWeather, Object.entries(WEATHER_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(mapScenery, Object.entries(SCENERY_DENSITY_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(mapQuality, Object.entries(QUALITY_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(pauseMapBiome, Object.entries(BIOME_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(pauseMapWeather, Object.entries(WEATHER_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(pauseMapTimeOfDay, Object.entries(TIME_OF_DAY_LABELS).map(([value, label]) => ({ value, label })));
+  fillSelect(pauseMapQuality, Object.entries(QUALITY_LABELS).map(([value, label]) => ({ value, label })));
+  for (const preset of MAP_PRESETS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = preset.label;
+    button.dataset.mapPreset = preset.label;
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      actions.updateMapSettings({
+        ...preset.settings,
+        mapSource: 'preset',
+        presetName: preset.label,
+      });
+      renderMapSettings(actions.getMapSettings());
+      refreshGripReadout();
+    });
+    mapPresets.append(button);
+  }
+
+  let mapSettingsPreview = actions.getMapSettings();
+  let previewDebounce: number | undefined;
+
+  const schedulePreview = (): void => {
+    if (previewDebounce !== undefined) window.clearTimeout(previewDebounce);
+    previewDebounce = window.setTimeout(() => {
+      drawRoutePreview();
+    }, 150);
+  };
+
+  const commitMapSettings = (partial: Partial<MapSettings>): void => {
+    actions.updateMapSettings(partial);
+    refreshGripReadout();
+  };
+
+  const drawRoutePreview = (): void => {
+    const ctx = mapPreview.getContext('2d');
+    if (!ctx) return;
+    const { width, height } = mapPreview;
+    const data: RoutePreviewData = generateRoutePreview(mapSettingsPreview);
+    ctx.clearRect(0, 0, width, height);
+
+    // Subtle dark telemetry grid background
+    ctx.fillStyle = '#090f0d';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = 'rgba(200,240,82,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 24; x < width; x += 28) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+    }
+    for (let y = 20; y < height; y += 28) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+    }
+
+    const { points, bounds } = data;
+    const margin = 16;
+    const plotTop = 18;
+    const plotHeight = 76;
+    const rangeX = Math.max(bounds.maxX - bounds.minX, 1);
+    const rangeZ = Math.max(bounds.maxZ - bounds.minZ, 1);
+    const scale = Math.min((width - margin * 2) / rangeX, plotHeight / rangeZ);
+    const centerX = (bounds.minX + bounds.maxX) / 2;
+    const centerZ = (bounds.minZ + bounds.maxZ) / 2;
+    const toCanvas = (p: { x: number; z: number }) => ({
+      x: width / 2 + (p.x - centerX) * scale,
+      y: plotTop + plotHeight / 2 + (p.z - centerZ) * scale,
+    });
+
+    // Elevation strip with soft gradient fill
+    const stripTop = plotTop + plotHeight + 14;
+    const stripHeight = 36;
+    const rangeY = Math.max(bounds.maxY - bounds.minY, 1);
+    const elevPoints = points.map((p, idx) => ({
+      x: margin + (idx / Math.max(1, points.length - 1)) * (width - margin * 2),
+      y: stripTop + stripHeight - ((p.y - bounds.minY) / rangeY) * stripHeight,
+    }));
+    if (elevPoints.length > 1) {
+      const gradFill = ctx.createLinearGradient(0, stripTop, 0, stripTop + stripHeight);
+      gradFill.addColorStop(0, 'rgba(200,240,82,0.28)');
+      gradFill.addColorStop(1, 'rgba(200,240,82,0.02)');
+      ctx.fillStyle = gradFill;
+      ctx.beginPath();
+      ctx.moveTo(elevPoints[0].x, stripTop + stripHeight);
+      for (const ep of elevPoints) ctx.lineTo(ep.x, ep.y);
+      ctx.lineTo(elevPoints[elevPoints.length - 1].x, stripTop + stripHeight);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#c8f052';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      elevPoints.forEach((ep, i) => (i === 0 ? ctx.moveTo(ep.x, ep.y) : ctx.lineTo(ep.x, ep.y)));
+      ctx.stroke();
+    }
+
+    // Route centerline glow + crisp stroke
+    ctx.strokeStyle = 'rgba(200,240,82,0.25)';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      const c = toCanvas(p);
+      if (i === 0) ctx.moveTo(c.x, c.y);
+      else ctx.lineTo(c.x, c.y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = '#f2f5ee';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      const c = toCanvas(p);
+      if (i === 0) ctx.moveTo(c.x, c.y);
+      else ctx.lineTo(c.x, c.y);
+    });
+    ctx.stroke();
+
+    const start = toCanvas(points[0]);
+    ctx.fillStyle = '#ffaa3b';
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#090f0d';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Footer swatches: biome + sky + elevation delta
+    const footY = height - 12;
+    const swatch = 12;
+    ctx.fillStyle = `#${data.biomeColor.toString(16).padStart(6, '0')}`;
+    ctx.fillRect(margin, footY - swatch + 2, swatch, swatch);
+    ctx.font = '700 9px Consolas, monospace';
+    ctx.fillStyle = '#b4c2b5';
+    ctx.fillText(mapSettingsPreview.biome.toUpperCase(), margin + swatch + 6, footY);
+
+    const skyX = margin + 96;
+    const skyGrad = ctx.createLinearGradient(skyX, footY - swatch + 2, skyX, footY + 2);
+    skyGrad.addColorStop(0, data.skyHigh);
+    skyGrad.addColorStop(1, data.skyLow);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(skyX, footY - swatch + 2, swatch, swatch);
+    ctx.fillStyle = '#b4c2b5';
+    ctx.fillText(`${Math.round(mapSettingsPreview.hour)}:00 · ${mapSettingsPreview.weather.toUpperCase()}`, skyX + swatch + 6, footY);
+
+    const deltaY = Math.round(bounds.maxY - bounds.minY);
+    const label = `Δ${deltaY}m`;
+    ctx.fillStyle = '#c8f052';
+    ctx.textAlign = 'right';
+    ctx.fillText(label, width - margin, footY);
+    ctx.textAlign = 'left';
+  };
+
+  const renderMapSettings = (settings: MapSettings): void => {
+    mapSettingsPreview = settings;
+    const presetMode = settings.mapSource === 'preset' && settings.presetName !== null;
+    const activeSeed = mapGenerationSeed(settings);
+    mapGenerationToggle.checked = presetMode;
+    seed.disabled = presetMode;
+    mapSeed.disabled = presetMode;
+    mapRandomize.disabled = presetMode;
+    mapDailySeed.disabled = presetMode;
+    for (const button of mapPresets.querySelectorAll<HTMLButtonElement>('[data-map-preset]')) {
+      button.setAttribute(
+        'aria-pressed',
+        String(presetMode && button.dataset.mapPreset === settings.presetName),
+      );
+    }
+    mapBiome.value = settings.biome;
+    mapTimeOfDay.value = settings.timeOfDay;
+    mapHour.value = String(Math.round(settings.hour));
+    mapHourValue.textContent = String(Math.round(settings.hour));
+    mapTimePasses.checked = settings.timePasses;
+    mapWeather.value = settings.weather;
+    mapCurviness.value = String(settings.curviness);
+    mapCurvinessValue.textContent = String(settings.curviness);
+    mapHilliness.value = String(settings.hilliness);
+    mapHillinessValue.textContent = String(settings.hilliness);
+    mapScenery.value = settings.sceneryDensity;
+    mapQuality.value = settings.quality;
+    mapWeatherGrip.checked = settings.weatherAffectsGrip;
+    mapSeed.value = activeSeed;
+    seed.value = activeSeed;
+    pauseMapBiome.value = settings.biome;
+    pauseMapWeather.value = settings.weather;
+    pauseMapTimeOfDay.value = settings.timeOfDay;
+    pauseMapCurviness.value = String(settings.curviness);
+    pauseMapCurvinessValue.textContent = String(settings.curviness);
+    pauseMapHilliness.value = String(settings.hilliness);
+    pauseMapHillinessValue.textContent = String(settings.hilliness);
+    pauseMapQuality.value = settings.quality;
+    pauseMapWeatherGrip.checked = settings.weatherAffectsGrip;
+    drawRoutePreview();
+  };
+
+  const bindMapSlider = (
+    input: HTMLInputElement,
+    output: HTMLElement,
+    field: 'hour' | 'curviness' | 'hilliness',
+  ): void => {
+    input.addEventListener('input', () => {
+      const value = Number(input.value);
+      output.textContent = field === 'hour' ? Math.round(value).toString() : value.toString();
+      const next: Partial<MapSettings> = field === 'hour'
+        ? { hour: value }
+        : field === 'curviness'
+          ? { curviness: value }
+          : { hilliness: value };
+      commitMapSettings(next);
+      schedulePreview();
+    });
+  };
+  bindMapSlider(mapHour, mapHourValue, 'hour');
+  bindMapSlider(mapCurviness, mapCurvinessValue, 'curviness');
+  bindMapSlider(mapHilliness, mapHillinessValue, 'hilliness');
+
+  const bindMapSelect = (select: HTMLSelectElement, field: keyof MapSettings): void => {
+    select.addEventListener('change', () => {
+      commitMapSettings({ [field]: select.value as unknown as MapSettings[keyof MapSettings] });
+      drawRoutePreview();
+    });
+  };
+  bindMapSelect(mapBiome, 'biome');
+  bindMapSelect(mapTimeOfDay, 'timeOfDay');
+  bindMapSelect(mapWeather, 'weather');
+  bindMapSelect(mapScenery, 'sceneryDensity');
+  bindMapSelect(mapQuality, 'quality');
+  bindMapSelect(pauseMapBiome, 'biome');
+  bindMapSelect(pauseMapWeather, 'weather');
+  bindMapSelect(pauseMapTimeOfDay, 'timeOfDay');
+  bindMapSelect(pauseMapQuality, 'quality');
+
+  const bindMapCheckbox = (input: HTMLInputElement, field: 'timePasses' | 'weatherAffectsGrip'): void => {
+    input.addEventListener('change', () => commitMapSettings({ [field]: input.checked }));
+  };
+  bindMapCheckbox(mapTimePasses, 'timePasses');
+  bindMapCheckbox(mapWeatherGrip, 'weatherAffectsGrip');
+  bindMapCheckbox(pauseMapWeatherGrip, 'weatherAffectsGrip');
+
+  mapSeed.addEventListener('change', () => {
+    actions.updateMapSettings({
+      seed: mapSeed.value,
+      mapSource: 'seed',
+      presetName: null,
+    });
+    renderMapSettings(actions.getMapSettings());
+  });
+  mapSeed.addEventListener('input', () => {
+    mapSettingsPreview = {
+      ...mapSettingsPreview,
+      seed: mapSeed.value,
+      mapSource: 'seed',
+      presetName: null,
+    };
+    mapGenerationToggle.checked = false;
+    schedulePreview();
+  });
+
+  mapRandomize.addEventListener('click', () => {
+    const random = crypto.getRandomValues(new Uint32Array(1))[0].toString(16);
+    actions.updateMapSettings({ seed: random, mapSource: 'seed', presetName: null });
+    renderMapSettings(actions.getMapSettings());
+  });
+  mapDailySeed.addEventListener('click', () => {
+    actions.updateMapSettings({
+      seed: dailySeed(),
+      mapSource: 'seed',
+      presetName: null,
+    });
+    renderMapSettings(actions.getMapSettings());
+  });
+
+  mapCopyCode.addEventListener('click', () => {
+    const code = encodeMapCode(actions.getMapSettings());
+    void navigator.clipboard.writeText(code);
+    mapCodeInput.value = code;
+    showMessage('Map code copied');
+  });
+  mapPasteCode.addEventListener('click', () => {
+    const applied = actions.applyMapCode(mapCodeInput.value.trim());
+    if (applied) renderMapSettings(actions.getMapSettings());
+  });
+
+  renderMapSettings(actions.getMapSettings());
+
+  const gripReadout = document.createElement('p');
+  gripReadout.id = 'grip-multiplier-readout';
+  gripReadout.style.cssText = 'margin:6px 0 0;color:#c3e263;font:11px var(--mono);';
+  const settingsActions = $('settings-actions');
+  settingsActions.parentElement?.insertBefore(gripReadout, settingsActions);
+  const refreshGripReadout = (): void => {
+    const multiplier = actions.getGripMultiplier();
+    gripReadout.textContent = multiplier === 1 ? '' : `Weather grip: ×${multiplier.toFixed(2)}`;
+  };
+  mapGenerationToggle.addEventListener('change', () => {
+    if (mapGenerationToggle.checked) {
+      const currentSettings = actions.getMapSettings();
+      const preset = MAP_PRESETS.find(
+        (candidate) => candidate.label === currentSettings.presetName,
+      ) ?? MAP_PRESETS[0];
+      if (!preset) throw new Error('No map presets are configured');
+      actions.updateMapSettings({
+        ...preset.settings,
+        mapSource: 'preset',
+        presetName: preset.label,
+      });
+    } else {
+      actions.updateMapSettings({ mapSource: 'seed', presetName: null });
+    }
+    renderMapSettings(actions.getMapSettings());
+    refreshGripReadout();
+  });
+  refreshGripReadout();
+
   const density = $('density') as HTMLInputElement;
   const densityOutput = $('density-value');
   density.addEventListener('input', () => {
@@ -637,6 +1072,52 @@ export function initializeUi(
     pauseMenuPanel.classList.remove('hidden');
   });
   $('quit-to-setup').addEventListener('click', quitToSetup);
+
+  // ---- Feedback / Bug Report modal ----
+  const feedbackOverlay = $('feedback-overlay');
+  const feedbackForm = $('feedback-form') as HTMLFormElement;
+  const feedbackText = $('feedback-message') as HTMLTextAreaElement;
+  const feedbackCharCount = $('feedback-char-count');
+  const feedbackStatus = $('feedback-status');
+  const feedbackSubmit = $('feedback-submit') as HTMLButtonElement;
+  const openFeedback = (): void => {
+    feedbackStatus.textContent = '';
+    feedbackStatus.className = 'feedback-status';
+    feedbackOverlay.classList.remove('hidden');
+    feedbackText.focus();
+  };
+  const closeFeedback = (): void => {
+    feedbackOverlay.classList.add('hidden');
+  };
+  $('open-feedback-setup').addEventListener('click', openFeedback);
+  $('open-feedback-pause').addEventListener('click', openFeedback);
+  $('feedback-cancel').addEventListener('click', closeFeedback);
+  feedbackOverlay.addEventListener('click', (event) => {
+    if (event.target === feedbackOverlay) closeFeedback();
+  });
+  feedbackText.addEventListener('input', () => {
+    feedbackCharCount.textContent = `${feedbackText.value.length} / 1000`;
+  });
+  feedbackForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const message = feedbackText.value.trim();
+    if (!message) return;
+    const checked = feedbackForm.querySelector<HTMLInputElement>('input[name="feedback-kind"]:checked');
+    const kind = checked?.value === 'bug' || checked?.value === 'idea' ? checked.value : 'feedback';
+    feedbackSubmit.disabled = true;
+    feedbackStatus.className = 'feedback-status';
+    feedbackStatus.textContent = 'Sending...';
+    void actions.submitFeedback(kind, message).then((result) => {
+      feedbackSubmit.disabled = false;
+      feedbackStatus.textContent = result.message;
+      feedbackStatus.className = result.ok ? 'feedback-status ok' : 'feedback-status';
+      if (result.ok) {
+        feedbackText.value = '';
+        feedbackCharCount.textContent = '0 / 1000';
+        window.setTimeout(closeFeedback, 1100);
+      }
+    });
+  });
   cameraMode.addEventListener('change', () => {
     actions.setCameraMode(cameraMode.value === 'hood' ? 'hood' : 'chase');
   });
@@ -705,9 +1186,6 @@ export function initializeUi(
     savedSettings.engineSound = engineSound.value === 'classic' ? 'classic' : 'realistic';
     saveSettings();
     actions.setEngineSound(savedSettings.engineSound);
-    drivetrain.abs = savedSettings.abs;
-    actions.setAbs(savedSettings.abs);
-    actions.setBillboards(savedSettings.billboards);
   });
   absEnabled.addEventListener('change', () => {
     savedSettings.abs = absEnabled.checked;
@@ -739,12 +1217,19 @@ export function initializeUi(
       KEY_BINDINGS[action] = [key];
       input.value = displayKey(key);
       saveBindings();
+      refreshKeyLabels();
       input.blur();
     });
   });
+  refreshKeyLabels();
 
   const pressed = (action: string): boolean => {
-    if (action === 'shiftUp' || action === 'shiftDown' || action === 'camera' || action === 'mute' || action === 'pause') return false;
+    if (
+      action === 'camera' || action === 'mute' || action === 'pause' ||
+      action === 'handbrake' || action === 'engine'
+    ) {
+      return false;
+    }
     return heldKeys.has(action) || [...heldPointers.values()].includes(action);
   };
   const updateControls = (): void => {
@@ -753,6 +1238,14 @@ export function initializeUi(
     controls.steer = steeringFromButtons(pressed('steerLeft'), pressed('steerRight'));
     controls.clutch = pressed('clutch');
     clutchPedal.setHeld(controls.clutch);
+    setControlGlow('throttle', controls.throttle);
+    setControlGlow('brake', controls.brake);
+    setControlGlow('steerLeft', pressed('steerLeft'));
+    setControlGlow('steerRight', pressed('steerRight'));
+    setControlGlow('clutch', controls.clutch);
+    setControlGlow('shiftUp', pressed('shiftUp'));
+    setControlGlow('shiftDown', pressed('shiftDown'));
+    setControlGlow('handbrake', controls.handbrake);
   };
   const actionForKey = (key: string): BindingAction | undefined => {
     for (const [action, keys] of Object.entries(KEY_BINDINGS)) {
@@ -765,17 +1258,32 @@ export function initializeUi(
     const key = normalizeKey(event.key);
     const action = actionForKey(key);
     if (!action) return;
-    if (!inputEnabled) {
-      if (action === 'pause' && !event.repeat) openPause();
-      return;
-    }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(key)) event.preventDefault();
     if (action === 'pause') {
-      if (inputEnabled && !event.repeat) openPause();
+      if (event.repeat) return;
+      if (inputEnabled) {
+        openPause();
+      } else if (!pauseOverlay.classList.contains('hidden')) {
+        if (!settingsPanel.classList.contains('hidden')) {
+          settingsPanel.classList.add('hidden');
+          pauseMenuPanel.classList.remove('hidden');
+        } else {
+          closePause();
+        }
+      }
       return;
     }
     if (!inputEnabled) return;
-    if (event.repeat && ['shiftUp', 'shiftDown', 'camera', 'mute'].includes(action)) return;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(key)) event.preventDefault();
+    if (event.repeat && ['shiftUp', 'shiftDown', 'camera', 'mute', 'handbrake', 'engine'].includes(action)) return;
+    if (action === 'handbrake') {
+      controls.handbrake = !controls.handbrake;
+      setControlGlow('handbrake', controls.handbrake);
+      return;
+    }
+    if (action === 'engine') {
+      actions.toggleEngine(controls.clutchPedal);
+      return;
+    }
     heldKeys.add(action);
     updateControls();
     if (action === 'shiftUp') shiftHandler?.(1);
@@ -815,8 +1323,16 @@ export function initializeUi(
       if (control) {
         heldPointers.set(event.pointerId, control);
         updateControls();
-      } else if (action === 'shiftUp') shiftHandler?.(1);
-      else if (action === 'shiftDown') shiftHandler?.(-1);
+      } else if (action === 'shiftUp' || action === 'shiftDown') {
+        heldPointers.set(event.pointerId, action);
+        updateControls();
+        shiftHandler?.(action === 'shiftUp' ? 1 : -1);
+      } else if (action === 'handbrake') {
+        controls.handbrake = !controls.handbrake;
+        setControlGlow('handbrake', controls.handbrake);
+      } else if (action === 'engine') {
+        actions.toggleEngine(controls.clutchPedal);
+      }
     });
     const release = (event: PointerEvent): void => {
       heldPointers.delete(event.pointerId);
@@ -833,25 +1349,182 @@ export function updateClutchPedal(dt: number): number {
   return controls.clutchPedal;
 }
 
+export interface HudTelemetryExtras {
+  topSpeedKmh?: number;
+  streak?: number;
+  surfaceLabel?: 'DRY' | 'WET' | 'SNOW' | 'OFF-ROAD';
+}
+
 export function updateHud(
   drivetrain: Drivetrain,
   input: Controls,
   distance: number,
   crashCount: number,
   passedCount: number,
+  extras?: HudTelemetryExtras,
 ): void {
-  $('speed').textContent = Math.round(drivetrain.kmh).toString();
-  $('gear').textContent = drivetrain.gear === 0 ? 'N' : drivetrain.gear.toString();
+  const rpmRatio = Math.max(0, Math.min(1, drivetrain.rpm / Math.max(1, drivetrain.stats.redline)));
+  $('speed').textContent = Math.abs(Math.round(drivetrain.kmh)).toString();
+  const engineButton = $('engine-toggle') as HTMLButtonElement;
+  engineButton.textContent = drivetrain.engineOn ? '● ENGINE ON' : '○ ENGINE OFF';
+  engineButton.setAttribute('aria-pressed', String(!drivetrain.engineOn));
+  const gearEl = $('gear');
+  gearEl.textContent = drivetrain.gear === -1 ? 'R' : drivetrain.gear === 0 ? 'N' : drivetrain.gear.toString();
+  gearEl.classList.toggle('reverse', drivetrain.gear === -1);
   $('rpm').textContent = Math.round(drivetrain.rpm).toLocaleString();
-  $('tach-fill').setAttribute('style', `width:${Math.min(100, drivetrain.rpm / drivetrain.stats.redline * 100)}%`);
+  $('tach-fill').setAttribute('style', `width:${rpmRatio * 100}%`);
+
+  // Curved SVG Arc Tachometer (path length = 289)
+  const arcFill = document.getElementById('tach-arc-fill');
+  if (arcFill) {
+    const offset = 289 * (1 - rpmRatio);
+    arcFill.setAttribute('stroke-dashoffset', offset.toFixed(1));
+    arcFill.setAttribute(
+      'stroke',
+      rpmRatio > 0.88 ? '#ff4f42' : rpmRatio > 0.72 ? '#ffaa3b' : '#c8f052',
+    );
+  }
+
+  // 8-LED Shift Light Strip
+  const leds = document.querySelectorAll<HTMLElement>('#shift-leds span');
+  const activeLeds = drivetrain.engineOn ? Math.round(Math.max(0, (rpmRatio - 0.35) / 0.6) * leds.length) : 0;
+  leds.forEach((led, idx) => {
+    led.className = '';
+    if (idx < activeLeds) {
+      if (idx >= 6) led.classList.add('on-red');
+      else if (idx >= 4) led.classList.add('on-amber');
+      else led.classList.add('on-green');
+    }
+  });
+
+  // Vertical Pedal Telemetry Bars
+  const clutchPct = Math.round(input.clutchPedal * 100);
+  const clutchBar = document.getElementById('clutch-bar');
+  const brakeBar = document.getElementById('brake-bar');
+  const throttleBar = document.getElementById('throttle-bar');
+  if (clutchBar) clutchBar.style.height = `${clutchPct}%`;
+  if (brakeBar) brakeBar.style.height = `${input.brake || input.handbrake ? 100 : 0}%`;
+  if (throttleBar) throttleBar.style.height = `${input.throttle ? 100 : 0}%`;
+
+  // Turbo Boost Gauge
+  const boostWrap = document.getElementById('boost-wrap');
+  const boostFill = document.getElementById('boost-fill');
+  const isTurbo = drivetrain.stats.engineType === 'turbo';
+  if (boostWrap) boostWrap.classList.toggle('hidden', !isTurbo);
+  if (boostFill && isTurbo) {
+    boostFill.style.width = `${Math.round(Math.max(0, Math.min(1, drivetrain.boost)) * 100)}%`;
+  }
+
   $('shift-light').classList.toggle('on', drivetrain.shiftLight);
-  $('clutch-indicator').textContent = `CLUTCH ${Math.round(input.clutchPedal * 100)}%`;
+  $('clutch-indicator').textContent = `CLUTCH ${clutchPct}%`;
   $('clutch-indicator').classList.toggle('pressed', input.clutchPedal > 0.05);
-  $('clutch-fill').setAttribute('style', `width:${Math.round(input.clutchPedal * 100)}%`);
+  $('clutch-fill').setAttribute('style', `width:${clutchPct}%`);
   $('slip-indicator').classList.toggle('on', Math.abs(drivetrain.slipRpm) > 120);
   $('crashes').textContent = crashCount.toString();
   $('distance').textContent = distance.toFixed(1);
   $('passed').textContent = passedCount.toString();
+
+  if (extras?.topSpeedKmh !== undefined) {
+    const topEl = document.getElementById('top-speed');
+    if (topEl) topEl.textContent = Math.round(extras.topSpeedKmh).toString();
+  }
+  if (extras?.streak !== undefined) {
+    const streakEl = document.getElementById('streak');
+    if (streakEl) streakEl.textContent = extras.streak.toString();
+  }
+  if (extras?.surfaceLabel) {
+    const badge = document.getElementById('surface-badge');
+    if (badge) {
+      badge.textContent = extras.surfaceLabel;
+      badge.className = 'surface-badge';
+      if (extras.surfaceLabel === 'WET') badge.classList.add('wet');
+      else if (extras.surfaceLabel === 'SNOW') badge.classList.add('snow');
+      else if (extras.surfaceLabel === 'OFF-ROAD') badge.classList.add('offroad');
+    }
+  }
+}
+
+export interface MinimapSample {
+  x: number;
+  z: number;
+}
+
+export function updateMinimap(
+  playerX: number,
+  playerZ: number,
+  playerHeading: number,
+  roadPoints: readonly MinimapSample[],
+  trafficPoints: readonly { x: number; z: number; oncoming: boolean }[],
+): void {
+  const canvas = document.getElementById('minimap') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2;
+  const cy = h * 0.72;
+  const scale = 0.28; // pixels per metre
+  const cos = Math.cos(playerHeading);
+  const sin = Math.sin(playerHeading);
+
+  const toMap = (wx: number, wz: number) => {
+    const dx = wx - playerX;
+    const dz = wz - playerZ;
+    // Rotate so player's forward (-Z at heading 0) points UP on minimap
+    const rx = dx * cos - dz * sin;
+    const rz = dx * sin + dz * cos;
+    return { x: cx + rx * scale, y: cy + rz * scale };
+  };
+
+  // Subtle radar ring
+  ctx.strokeStyle = 'rgba(200,240,82,0.1)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Road centerline ribbon
+  if (roadPoints.length > 1) {
+    ctx.strokeStyle = 'rgba(240,245,238,0.22)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    roadPoints.forEach((p, idx) => {
+      const m = toMap(p.x, p.z);
+      if (idx === 0) ctx.moveTo(m.x, m.y);
+      else ctx.lineTo(m.x, m.y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(200,240,82,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // Traffic dots
+  for (const car of trafficPoints) {
+    const m = toMap(car.x, car.z);
+    if (m.x < 4 || m.x > w - 4 || m.y < 4 || m.y > h - 4) continue;
+    ctx.fillStyle = car.oncoming ? '#ff5d52' : '#5ce1e6';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Player directional chevron
+  ctx.fillStyle = '#c8f052';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 7);
+  ctx.lineTo(cx - 5, cy + 5);
+  ctx.lineTo(cx, cy + 2.5);
+  ctx.lineTo(cx + 5, cy + 5);
+  ctx.closePath();
+  ctx.fill();
 }
 
 export function setSetupVisibility(visible: boolean): void {

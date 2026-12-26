@@ -125,6 +125,25 @@ function failureResponse(res: ServerResponse, statusCode: number, message: strin
   sendJson(res, statusCode, { error: message });
 }
 
+function sanitizeTags(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (value.length > 10) return null;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') return null;
+    const clean = item.trim().toLowerCase().replace(/\s+/g, '-');
+    if (clean.length < 1 || clean.length > 32 || !/^[a-z0-9][a-z0-9_-]*$/.test(clean)) {
+      return null;
+    }
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
 export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
   const now = options.now ?? Date.now;
 
@@ -251,6 +270,65 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       return;
     }
 
+    if (pathname === '/api/feedback' && req.method === 'POST') {
+      const requestAddress = getAddressKey(req, options.vercelDeployment);
+      const requestTime = now();
+      if (
+        requestAddress.ipV4 &&
+        await store.isIpBanned(requestAddress.ipV4, requestTime)
+      ) {
+        failureResponse(res, 403, 'This network is blocked');
+        return;
+      }
+      if (!await store.hitRateLimit(
+        `feedback:${requestAddress.key}`,
+        RATE_LIMIT_POLICY.feedback.limit,
+        RATE_LIMIT_POLICY.feedback.windowSeconds,
+        requestTime,
+      )) {
+        failureResponse(res, 429, 'Too many reports submitted. Please try again later.');
+        return;
+      }
+      let bodyValue: unknown;
+      try {
+        bodyValue = await readJsonBody(req);
+      } catch (error) {
+        if (error instanceof RequestBodyError) {
+          failureResponse(res, error.statusCode, 'Invalid feedback request');
+          return;
+        }
+        throw error;
+      }
+      const body = objectBody(bodyValue);
+      const kind = body?.kind;
+      const message = typeof body?.message === 'string' ? body.message.trim() : '';
+      const clientId = body?.clientId;
+      const vehicleId = body?.vehicleId;
+      const mapCode = body?.mapCode;
+      if (
+        (kind !== 'feedback' && kind !== 'bug' && kind !== 'idea') ||
+        message.length < 1 ||
+        message.length > 1000 ||
+        (clientId !== undefined && clientId !== null && (typeof clientId !== 'string' || !CLIENT_ID_PATTERN.test(clientId))) ||
+        (vehicleId !== undefined && vehicleId !== null && (typeof vehicleId !== 'string' || vehicleId.length > 64)) ||
+        (mapCode !== undefined && mapCode !== null && (typeof mapCode !== 'string' || mapCode.length > 128))
+      ) {
+        failureResponse(res, 400, 'Please enter a valid feedback message (max 1000 characters).');
+        return;
+      }
+      await store.insertFeedback({
+        kind,
+        message,
+        ipV4: requestAddress.ipV4,
+        clientId: typeof clientId === 'string' ? clientId : null,
+        vehicleId: typeof vehicleId === 'string' && vehicleId.trim() ? vehicleId.trim() : null,
+        mapCode: typeof mapCode === 'string' && mapCode.trim() ? mapCode.trim() : null,
+        createdAt: requestTime,
+      });
+      sendEmpty(res, 204);
+      return;
+    }
+
     if (pathname === '/api/dev/login' && req.method === 'POST') {
       const requestAddress = getAddressKey(req, options.vercelDeployment);
       const requestTime = now();
@@ -357,6 +435,92 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         sendJson(res, 200, await store.getRateLimits(now(), 100));
         return;
       }
+      if (pathname === '/api/dev/feedback' && req.method === 'GET') {
+        sendJson(res, 200, await store.getFeedback(100));
+        return;
+      }
+      if (pathname === '/api/dev/feedback/update' && req.method === 'POST') {
+        const requestAddress = getAddressKey(req, options.vercelDeployment);
+        if (!await store.hitRateLimit(
+          `admin:${requestAddress.key}`,
+          RATE_LIMIT_POLICY.admin.limit,
+          RATE_LIMIT_POLICY.admin.windowSeconds,
+          now(),
+        )) {
+          failureResponse(res, 429, 'Too many administrative requests');
+          return;
+        }
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid feedback update request');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const id = body?.id;
+        if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+          failureResponse(res, 400, 'Invalid feedback id');
+          return;
+        }
+        const update: { tags?: string[]; status?: 'open' | 'reviewed' | 'resolved' } = {};
+        if (body?.tags !== undefined) {
+          const parsedTags = sanitizeTags(body.tags);
+          if (parsedTags === null) {
+            failureResponse(res, 400, 'Tags must be up to 10 short alphanumeric labels.');
+            return;
+          }
+          update.tags = parsedTags;
+        }
+        if (body?.status !== undefined) {
+          if (body.status !== 'open' && body.status !== 'reviewed' && body.status !== 'resolved') {
+            failureResponse(res, 400, 'Invalid status value');
+            return;
+          }
+          update.status = body.status;
+        }
+        if (update.tags === undefined && update.status === undefined) {
+          failureResponse(res, 400, 'Nothing to update');
+          return;
+        }
+        const updated = await store.updateFeedback(id, update);
+        sendJson(res, 200, updated);
+        return;
+      }
+      if (pathname === '/api/dev/feedback/delete' && req.method === 'POST') {
+        const requestAddress = getAddressKey(req, options.vercelDeployment);
+        if (!await store.hitRateLimit(
+          `admin:${requestAddress.key}`,
+          RATE_LIMIT_POLICY.admin.limit,
+          RATE_LIMIT_POLICY.admin.windowSeconds,
+          now(),
+        )) {
+          failureResponse(res, 429, 'Too many administrative requests');
+          return;
+        }
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid feedback delete request');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const id = body?.id;
+        if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+          failureResponse(res, 400, 'Invalid feedback id');
+          return;
+        }
+        await store.deleteFeedback(id);
+        sendEmpty(res, 204);
+        return;
+      }
       if (pathname === '/api/dev/bans' && req.method === 'POST') {
         const requestAddress = getAddressKey(req, options.vercelDeployment);
         if (!await store.hitRateLimit(
@@ -438,7 +602,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       return;
     }
 
-    if (pathname === '/api/seed' || pathname === '/api/heartbeat') {
+    if (pathname === '/api/seed' || pathname === '/api/heartbeat' || pathname === '/api/feedback') {
       res.setHeader('Allow', 'POST');
       failureResponse(res, 405, 'Method not allowed');
       return;

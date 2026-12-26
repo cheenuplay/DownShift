@@ -27,7 +27,7 @@ export function createBillboardPlacements(seedText: string, endDistance = 20_000
   let side: -1 | 1 = -1;
   let index = 0;
   while (distance < endDistance) {
-    const setback = 13 + random() * 6;
+    const setback = 14 + random() * 6;
     placements.push({
       distance,
       side,
@@ -66,7 +66,10 @@ export class BillboardManager {
     this.scene.add(this.group);
   }
 
-  async reset(seedText: string, track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3 } }): Promise<void> {
+  async reset(
+    seedText: string,
+    track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3 } },
+  ): Promise<void> {
     this.clear();
     this.placements = createBillboardPlacements(seedText);
     if (!this.loaded) {
@@ -100,20 +103,26 @@ export class BillboardManager {
     this.densityScale = scale < 0.75 ? 0.5 : 1;
   }
 
-  update(playerDistance: number, track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3 } }): void {
+  update(
+    playerDistance: number,
+    track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3 } },
+  ): void {
     if (!this.enabled) return;
     for (const [index, mesh] of this.meshes) {
       const placement = this.placements[index];
       if (!placement || placement.distance < playerDistance - 150 || placement.distance > playerDistance + 850) {
+        this.disposeBillboard(mesh);
         this.group.remove(mesh);
         this.meshes.delete(index);
       }
     }
     for (let index = 0; index < this.placements.length; index += 1) {
       const placement = this.placements[index];
+      if (!placement) continue;
       if (this.densityScale < 1 && index % 2 === 1) {
         const existing = this.meshes.get(index);
         if (existing) {
+          this.disposeBillboard(existing);
           this.group.remove(existing);
           this.meshes.delete(index);
         }
@@ -126,17 +135,36 @@ export class BillboardManager {
   }
 
   private clear(): void {
-    for (const mesh of this.meshes.values()) this.group.remove(mesh);
+    for (const mesh of this.meshes.values()) {
+      this.disposeBillboard(mesh);
+      this.group.remove(mesh);
+    }
     this.meshes.clear();
+  }
+
+  private disposeBillboard(root: THREE.Group): void {
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.geometry.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.map?.dispose();
+          m.emissiveMap?.dispose();
+        }
+        m.dispose();
+      }
+    });
   }
 
   private createMesh(
     placement: BillboardPlacement,
-    track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3 } },
+    track: { sample(distance: number, lateral?: number): { position: THREE.Vector3; lateral: THREE.Vector3; tangent?: THREE.Vector3 } },
   ): THREE.Group {
     const surface = track.sample(placement.distance, placement.lateral);
     const content = this.contents[placement.design % Math.max(1, this.contents.length)] ??
-      { text: ['GEAR UP', 'REV MATCH', 'MAX GRIP', 'NEXT EXIT'][placement.design % 4], bg: '#c3e263', fg: '#152018' };
+      { text: ['GEAR UP', 'REV MATCH', 'MAX GRIP', 'NEXT EXIT'][placement.design % 4] ?? 'GEAR UP', bg: '#c8f052', fg: '#101815' };
+
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 256;
@@ -144,41 +172,70 @@ export class BillboardManager {
     if (context) {
       context.fillStyle = content.bg;
       context.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle dark accent band + crisp border framing
+      context.strokeStyle = content.fg;
+      context.globalAlpha = 0.25;
+      context.lineWidth = 8;
+      context.strokeRect(14, 14, 484, 228);
+      context.globalAlpha = 1;
+
       context.fillStyle = content.fg;
-      context.fillRect(24, 24, 464, 18);
-      context.font = '900 46px Arial';
+      context.fillRect(28, 30, 456, 14);
+      context.font = '900 50px Arial';
       context.textAlign = 'center';
       context.textBaseline = 'middle';
-      context.fillText(content.text, 256, 128, 460);
+      context.fillText(content.text, 256, 134, 446);
+
+      context.globalAlpha = 0.72;
+      context.font = '700 18px Consolas, monospace';
+      context.fillText('DOWNSHIFT HIGHWAY CIRCUIT', 256, 206);
+      context.globalAlpha = 1;
     }
+
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(placement.design % 7 === 0 ? 12 : 8, placement.design % 7 === 0 ? 5 : 4, 0.18),
-      new THREE.MeshStandardMaterial({ map: texture, roughness: 0.82 }),
-    );
-    panel.position.y = placement.design % 7 === 0 ? 4.1 : 3.5;
-    panel.rotation.y = placement.side > 0 ? -Math.PI / 2 : Math.PI / 2;
+    const isWide = placement.design % 5 === 0;
+    const panelW = isWide ? 11 : 8.5;
+    const panelH = isWide ? 4.8 : 4.1;
+    const panelY = isWide ? 5.6 : 5.0;
 
-    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x252d29, roughness: 0.75 });
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(placement.design % 7 === 0 ? 12.3 : 8.3, 0.25, 0.25), frameMaterial);
-    frame.position.y = placement.design % 7 === 0 ? 6.5 : 5.5;
-    const postGeometry = new THREE.BoxGeometry(0.22, 5.5, 0.22);
-    const leftPost = new THREE.Mesh(postGeometry, frameMaterial);
-    const rightPost = leftPost.clone();
-    leftPost.position.set(-3.2, 2.75, 0);
-    rightPost.position.set(3.2, 2.75, 0);
+    const panelMat = new THREE.MeshStandardMaterial({
+      map: texture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: texture,
+      emissiveIntensity: 0.28,
+      roughness: 0.65,
+    });
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(panelW, panelH, 0.24), panelMat);
+    panel.position.y = panelY;
+
+    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x1d2326, roughness: 0.55, metalness: 0.55 });
+    const topCap = new THREE.Mesh(new THREE.BoxGeometry(panelW + 0.4, 0.24, 0.36), frameMaterial);
+    topCap.position.y = panelY + panelH / 2 + 0.1;
+    const bottomCap = new THREE.Mesh(new THREE.BoxGeometry(panelW + 0.4, 0.24, 0.36), frameMaterial);
+    bottomCap.position.y = panelY - panelH / 2 - 0.1;
+
+    const poleHeight = panelY - panelH / 2;
+    const poleGeo = new THREE.CylinderGeometry(0.22, 0.3, poleHeight, 8);
+    const pole = new THREE.Mesh(poleGeo, frameMaterial);
+    pole.position.y = poleHeight / 2;
 
     const lamp = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.08, 0.08),
-      new THREE.MeshBasicMaterial({ color: 0xfff1c2 }),
+      new THREE.BoxGeometry(panelW * 0.72, 0.08, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0xfff3d4 }),
     );
-    lamp.position.set(0, placement.design % 7 === 0 ? 5.9 : 4.9, 0.15);
+    lamp.position.set(0, panelY + panelH / 2 + 0.02, 0.45);
 
     const billboard = new THREE.Group();
-    billboard.add(panel, frame, leftPost, rightPost, lamp);
+    billboard.add(panel, topCap, bottomCap, pole, lamp);
     billboard.position.copy(surface.position);
-    billboard.lookAt(surface.position.clone().add(new THREE.Vector3(0, 0, placement.side)));
+
+    // Angle cleanly toward oncoming player driver
+    const towardRoad = surface.position.clone().addScaledVector(surface.lateral, -placement.side * 12);
+    if (surface.tangent) towardRoad.addScaledVector(surface.tangent, -18);
+    billboard.lookAt(towardRoad);
+
     this.group.add(billboard);
     return billboard;
   }

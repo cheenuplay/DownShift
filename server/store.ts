@@ -33,6 +33,37 @@ export interface RateLimitRecord {
   windowSeconds: number;
 }
 
+export type FeedbackKind = 'feedback' | 'bug' | 'idea';
+export type FeedbackStatus = 'open' | 'reviewed' | 'resolved';
+
+export interface FeedbackRecord {
+  id: number;
+  kind: FeedbackKind;
+  message: string;
+  ipV4: string | null;
+  clientId: string | null;
+  vehicleId: string | null;
+  mapCode: string | null;
+  tags: string[];
+  status: FeedbackStatus;
+  createdAt: number;
+}
+
+export interface CreateFeedbackInput {
+  kind: FeedbackKind;
+  message: string;
+  ipV4: string | null;
+  clientId: string | null;
+  vehicleId: string | null;
+  mapCode: string | null;
+  createdAt: number;
+}
+
+export interface UpdateFeedbackInput {
+  tags?: string[];
+  status?: FeedbackStatus;
+}
+
 export interface SeedStats {
   totalUsers: number;
   activeUsers: number;
@@ -41,6 +72,7 @@ export interface SeedStats {
   seeds24h: number;
   unknownIpSeeds: number;
   activeBans: number;
+  openFeedback: number;
   activeWindowSeconds: number;
   recent: RecentSeed[];
 }
@@ -78,4 +110,8 @@ export interface SeedStore {
   ): Promise<BanRecord>;
   unbanIp(ipV4: string, now: number): Promise<number>;
   getRateLimits(now: number, limit: number): Promise<RateLimitRecord[]>;
+  insertFeedback(input: CreateFeedbackInput): Promise<void>;
+  getFeedback(limit: number): Promise<FeedbackRecord[]>;
+  updateFeedback(id: number, input: UpdateFeedbackInput): Promise<FeedbackRecord>;
+  deleteFeedback(id: number): Promise<void>;
 }
