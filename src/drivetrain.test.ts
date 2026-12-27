@@ -423,4 +423,43 @@ describe('Drivetrain', () => {
     expect(car.shift(1, true)).toBe(true);
     expect(car.gear).toBe(0);
   });
+
+  it('models the Tesla Model S Plaid with R/N/F gears, blazing EV launch, and zero stalling', () => {
+    const preset = getCarPreset('tesla-model-s-plaid');
+    if (!preset) throw new Error('Expected the Tesla Model S Plaid preset');
+    const car = new Drivetrain({
+      hp: preset.peakPowerHp,
+      massKg: preset.massKg,
+      redline: preset.redline,
+      grip: preset.grip,
+      preset,
+    });
+    expect(car.maxGear).toBe(1);
+    expect(car.transmissionKind).toBe('auto');
+    expect(car.gear).toBe(0);
+    expect(car.shift(1, false)).toBe(true);
+    expect(car.gear).toBe(1);
+    expect(car.shift(1, false)).toBe(false); // no 2nd gear beyond F
+
+    // Accelerates to 100 km/h rapidly from standstill without stalling
+    let elapsed = 0;
+    const dt = 1 / 120;
+    while (car.kmh < 100 && elapsed < 5) {
+      car.update(dt, { throttle: 1, brake: 0, clutch: 0 });
+      elapsed += dt;
+    }
+    expect(car.stalled).toBe(false);
+    expect(car.engineOn).toBe(true);
+    expect(elapsed).toBeLessThan(3.0);
+
+    // Braking to stop and shifting down passes through N to R
+    car.speed = 0;
+    expect(car.shift(-1, false)).toBe(true);
+    expect(car.gear).toBe(0);
+    expect(car.shift(-1, false)).toBe(true);
+    expect(car.gear).toBe(-1);
+    for (let i = 0; i < 60; i += 1) car.update(1 / 60, { throttle: 1, brake: 0, clutch: 0 });
+    expect(car.speed).toBeLessThan(-5);
+    expect(car.stalled).toBe(false);
+  });
 });

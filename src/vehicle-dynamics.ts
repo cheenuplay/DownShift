@@ -104,7 +104,8 @@ export function engineInertia(hp: number): number {
 }
 
 export function effectiveMass(massKg: number, overallRatio: number): number {
-  return massKg * (1 + 0.04 + 0.0025 * overallRatio * overallRatio);
+  // Realistic rotational drivetrain inertia (prevents bloated 2,800+ kg effective mass in 1st gear!)
+  return massKg * (1 + 0.04 + 0.0007 * overallRatio * overallRatio);
 }
 
 export interface AxleLoads {
@@ -242,9 +243,11 @@ export function calculatePresetSummary(spec: CarSpec): PresetSummary {
     let force = shiftRemaining > 0
       ? 0
       : driveForce(torqueAtRpm(spec, rpm, boost), overallRatio, radius);
-    const rearLimit = rearAxleTractionLimit(spec.massKg, spec.grip, rearFraction);
+    // Include realistic launch weight transfer onto rear drive tires (or full AWD grip for Tesla!)
+    const effectiveRearFrac = spec.driveLayout === 'AWD' ? 0.96 : Math.min(0.88, rearFraction * 1.28);
+    const rearLimit = rearAxleTractionLimit(spec.massKg, spec.grip, effectiveRearFrac);
     if (force > rearLimit) {
-      force = rearLimit * 0.9;
+      force = rearLimit * 0.95;
       lastStatus = 'wheelspin';
     }
     const speedKmh = speed * 3.6;
@@ -255,7 +258,7 @@ export function calculatePresetSummary(spec: CarSpec): PresetSummary {
 
     const drag = airDragForce(speed, effectiveCdA);
     const rolling = rollingResistanceForce(spec.massKg);
-    const effectiveMassKg = spec.massKg * (1 + 0.04 + 0.0025 * overallRatio * overallRatio);
+    const effectiveMassKg = effectiveMass(spec.massKg, overallRatio);
     speed = Math.max(0, speed + (force * limiter - drag - rolling) / effectiveMassKg * dt);
     shiftRemaining = Math.max(0, shiftRemaining - dt);
     elapsed += dt;

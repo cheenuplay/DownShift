@@ -5,7 +5,7 @@ import { createCarGlassInteriorMaterial, getPbrLibrary } from './pbr-textures';
 export const VEHICLE_RIDE_HEIGHT = 0.35;
 
 export type TrafficBodyType = 'hatchback' | 'sedan' | 'suv' | 'truck';
-type ModelType = TrafficBodyType | 'corvette' | 'bmw' | 'supra' | 'mustang' | 'gt3' | 'miata';
+type ModelType = TrafficBodyType | 'corvette' | 'bmw' | 'supra' | 'mustang' | 'gt3' | 'miata' | 'tesla';
 
 interface ModelDimensions {
   length: number;
@@ -156,6 +156,17 @@ function bodyStations(type: ModelType): readonly BodyStation[] {
         { zFrac: 0.24, floorY: 0.25, midY: 0.49, beltY: 0.76, roofY: 0.82, halfWBottom: 0.46, halfWShoulder: 0.50, halfWRoof: 0.41 },
         { zFrac: 0.41, floorY: 0.25, midY: 0.45, beltY: 0.68, roofY: 0.73, halfWBottom: 0.43, halfWShoulder: 0.46, halfWRoof: 0.38 },
         { zFrac: 0.50, floorY: 0.27, midY: 0.39, beltY: 0.52, roofY: 0.55, halfWBottom: 0.35, halfWShoulder: 0.38, halfWRoof: 0.30 },
+      ];
+    case 'tesla':
+      return [
+        { zFrac: -0.50, floorY: 0.29, midY: 0.50, beltY: 0.80, roofY: 0.84, halfWBottom: 0.42, halfWShoulder: 0.46, halfWRoof: 0.40 },
+        { zFrac: -0.40, floorY: 0.26, midY: 0.54, beltY: 0.88, roofY: 0.94, halfWBottom: 0.47, halfWShoulder: 0.51, halfWRoof: 0.44 },
+        { zFrac: -0.25, floorY: 0.26, midY: 0.56, beltY: 0.92, roofY: 1.15, halfWBottom: 0.48, halfWShoulder: 0.51, halfWRoof: 0.39 },
+        { zFrac: -0.06, floorY: 0.26, midY: 0.56, beltY: 0.92, roofY: 1.38, halfWBottom: 0.47, halfWShoulder: 0.50, halfWRoof: 0.37 },
+        { zFrac: 0.10, floorY: 0.26, midY: 0.56, beltY: 0.90, roofY: 1.35, halfWBottom: 0.47, halfWShoulder: 0.50, halfWRoof: 0.37 },
+        { zFrac: 0.24, floorY: 0.26, midY: 0.54, beltY: 0.84, roofY: 0.90, halfWBottom: 0.47, halfWShoulder: 0.50, halfWRoof: 0.43 },
+        { zFrac: 0.41, floorY: 0.26, midY: 0.49, beltY: 0.74, roofY: 0.79, halfWBottom: 0.45, halfWShoulder: 0.48, halfWRoof: 0.41 },
+        { zFrac: 0.50, floorY: 0.28, midY: 0.41, beltY: 0.58, roofY: 0.62, halfWBottom: 0.37, halfWShoulder: 0.40, halfWRoof: 0.33 },
       ];
     case 'suv':
       return [
@@ -725,7 +736,7 @@ function buildModel(options: ModelOptions, isPlayer: boolean): THREE.Group {
       }),
       new THREE.Vector3(0, type === 'corvette' ? 0.93 : type === 'gt3' ? 0.98 : 0.90, -length * 0.34),
     );
-    if (type === 'gt3' || type === 'supra' || type === 'corvette') {
+    if (type === 'gt3' || type === 'supra' || type === 'corvette' || type === 'tesla') {
       addMesh(
         motion,
         'tail_light_bar',
@@ -737,7 +748,7 @@ function buildModel(options: ModelOptions, isPlayer: boolean): THREE.Group {
   }
 
   addDetails(motion, options, darkMaterial, carbonMaterial, paint, tailMaterial);
-  if (isPlayer) {
+  if (isPlayer && type !== 'tesla') {
     addExhaustTips(motion, type, length, width, options.flameColor);
   }
 
@@ -914,6 +925,35 @@ function addDetails(
         new THREE.Vector3(side * width * 0.22, 0.98, -length * 0.12),
       );
     }
+  } else if (type === 'tesla') {
+    // Sleek smooth EV nose (no grille!), subtle lower cooling slot, panoramic glass roof & carbon lip spoiler
+    addMesh(
+      parent,
+      'ev_lower_slot',
+      new THREE.BoxGeometry(width * 0.52, 0.06, 0.04),
+      darkMaterial,
+      new THREE.Vector3(0, 0.34, length * 0.498),
+    );
+    addMesh(
+      parent,
+      'panoramic_roof',
+      new THREE.BoxGeometry(width * 0.68, 0.03, length * 0.36),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0a1116,
+        roughness: 0.06,
+        metalness: 0.85,
+        clearcoat: 1,
+        clearcoatRoughness: 0.04,
+      }),
+      new THREE.Vector3(0, 1.375, length * 0.01),
+    );
+    addMesh(
+      parent,
+      'plaid_lip_spoiler',
+      new THREE.BoxGeometry(width * 0.64, 0.04, 0.14),
+      carbonMaterial,
+      new THREE.Vector3(0, 0.88, -length * 0.455),
+    );
   } else if (type === 'suv') {
     for (const side of [-1, 1]) {
       addMesh(
@@ -968,6 +1008,7 @@ function modelTypeForPreset(id: string): ModelType {
     case 'toyota-gr-supra-30': return 'supra';
     case 'porsche-911-gt3': return 'gt3';
     case 'mazda-mx5-nd': return 'miata';
+    case 'tesla-model-s-plaid': return 'tesla';
     default: return 'mustang';
   }
 }
@@ -979,6 +1020,7 @@ function caliperColorForPreset(id: string): number {
     case 'bmw-m4-competition': return 0x2f75d6;
     case 'toyota-gr-supra-30': return 0xd83232;
     case 'mazda-mx5-nd': return 0xd93838;
+    case 'tesla-model-s-plaid': return 0xd6242a;
     default: return 0xe63a2e;
   }
 }

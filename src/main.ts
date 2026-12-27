@@ -12,13 +12,18 @@ import { LoopTrack, setNightLights, setRoadRoughness } from './track';
 import { type TrafficCar, TrafficManager } from './traffic';
 import {
   getControls,
+  hideNukeUi,
   initializeUi,
+  setNukeFlash,
+  setNukeWarning,
   showMessage,
+  showNukeRunOver,
   updateClutchPedal,
   updateHud,
   updateMinimap,
   type UiActions,
 } from './ui';
+import { NukeEasterEgg } from './nuke-event';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { BillboardManager } from './billboards';
 import { DEFAULT_SOUND_PROFILE } from './car-presets';
@@ -64,6 +69,7 @@ const drivetrain = new Drivetrain(DEFAULT_STATS);
 const player = new PlayerCar(world.scene, track, drivetrain);
 const traffic = new TrafficManager(world.scene, track);
 const billboards = new BillboardManager(world.scene);
+const nuke = new NukeEasterEgg(world.scene);
 const audio = new EngineAudio();
 audio.setExhaustEventHandler((event, flameSize) => {
   player.triggerExhaustFlames(event.intensity, flameSize);
@@ -212,6 +218,7 @@ let lastFrame = performance.now();
 let slowFrameSamples = 0;
 const contacts = new Set<TrafficCar>();
 const passedOncoming = new Set<TrafficCar>();
+let nukeRunOverShown = false;
 const CLIENT_ID_KEY = 'gearUpDownShiftClientId';
 const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -292,6 +299,13 @@ function resetRun(seed: string): void {
   contacts.clear();
   passedOncoming.clear();
   crashCooldown = 0;
+  nukeRunOverShown = false;
+  hideNukeUi();
+  if (drivetrain.stats.preset?.id === 'tesla-model-s-plaid') {
+    nuke.arm();
+  } else {
+    nuke.reset();
+  }
 }
 
 function pauseGame(): void {
@@ -346,6 +360,8 @@ const actions: UiActions = {
   menu: () => {
     active = false;
     started = false;
+    nuke.reset();
+    hideNukeUi();
     stopHeartbeats();
     audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
   },
@@ -358,6 +374,8 @@ const actions: UiActions = {
   quit: () => {
     active = false;
     started = false;
+    nuke.reset();
+    hideNukeUi();
     stopHeartbeats();
     audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
   },
@@ -615,6 +633,7 @@ function frame(now: number): void {
     const clutch = updateClutchPedal(dt);
     const originShift = track.updateWindow(player.progress);
     player.rebase(originShift);
+    nuke.rebase(originShift);
     world.camera.position.sub(originShift);
     billboards.update(player.progress, track);
     const gapsBefore = new Map<TrafficCar, number>();
@@ -677,6 +696,29 @@ function frame(now: number): void {
     if (drivetrain.events.length > 0) {
       showMessage(drivetrain.events.join(' · '));
       drivetrain.events.length = 0;
+    }
+  }
+
+  // Tesla Easter Egg: tactical nuke between 2000 m and 3000 m!
+  if (started && nuke.currentPhase !== 'idle') {
+    const nukeState = nuke.update(dt, player.distance, player.mesh.position, player.forward, active);
+    setNukeWarning(nukeState.warningActive);
+    setNukeFlash(nukeState.flashOpacity);
+    if (nukeState.shake > cameraShake) cameraShake = nukeState.shake;
+    if (nukeState.justDetonated) {
+      active = false;
+      stopHeartbeats();
+      audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
+      showMessage('NO AUTOMATIC ALLOWED!');
+    }
+    if (nukeState.showRunOver && !nukeRunOverShown) {
+      nukeRunOverShown = true;
+      showNukeRunOver({
+        distance: player.distance,
+        topSpeedKmh,
+        passed: passedCount,
+        streak: cleanStreak,
+      });
     }
   }
 

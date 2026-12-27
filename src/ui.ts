@@ -267,6 +267,7 @@ const heldKeys = new Set<string>();
 const heldPointers = new Map<number, string>();
 const clutchPedal = new ClutchPedal();
 let shiftHandler: ((direction: 1 | -1) => void) | null = null;
+let clearControlsHandler: (() => void) | null = null;
 let messageTimeout: number | undefined;
 let messageDeadline = 0;
 let messageRemaining = 1900;
@@ -408,6 +409,7 @@ export function initializeUi(
       setControlGlow(action, false);
     }
   };
+  clearControlsHandler = clearControls;
   const openPause = (): void => {
     if (!inputEnabled) return;
     inputEnabled = false;
@@ -532,7 +534,7 @@ export function initializeUi(
     $('preset-name').textContent = preset.name;
     $('preset-specs').textContent =
       `${preset.engineDesc} · ${preset.peakPowerHp} hp @ ${preset.peakPowerRpm.toLocaleString()} rpm · ` +
-      `${preset.peakTorqueNm} Nm · ${preset.massKg.toLocaleString()} kg · ${preset.transmission.kind.toUpperCase()} · RWD`;
+      `${preset.peakTorqueNm} Nm · ${preset.massKg.toLocaleString()} kg · ${preset.transmission.kind.toUpperCase()} · ${preset.driveLayout}`;
     const references = [
       preset.benchmarks.zeroTo60Mph === undefined ? '' : `0-60 mph ${preset.benchmarks.zeroTo60Mph.toFixed(1)} s`,
       preset.benchmarks.zeroTo100Kmh === undefined ? '' : `0-100 km/h ${preset.benchmarks.zeroTo100Kmh.toFixed(1)} s`,
@@ -574,14 +576,19 @@ export function initializeUi(
     const gearSpeeds = preset
       ? preset.gearRatios.map((_, index) => presetGearSpeedAtRedline(preset, index + 1))
       : [1, 2, 3, 4, 5, 6].map((gear) => gearSpeedAtRedline(gear, stats.gearing ?? 1));
-    $('gear-speed-table').textContent = gearSpeeds
-      .map((speed, index) => {
-        const gear = index + 1;
-        const ratioValue = preset?.gearRatios[index] ?? drivetrain.overallRatio(gear);
-        const ordinal = gear === 1 ? 'st' : gear === 2 ? 'nd' : gear === 3 ? 'rd' : 'th';
-        return `${gear}${ordinal} ${ratioValue.toFixed(2)}:1 · ${Math.round(speed)} km/h`;
-      })
-      .join(' · ');
+    if (preset?.id === 'tesla-model-s-plaid') {
+      $('gear-speed-table').textContent =
+        `R Reverse · N Neutral · F Forward (direct-drive EV · ${preset.speedLimiterKmh ?? 322} km/h)`;
+    } else {
+      $('gear-speed-table').textContent = gearSpeeds
+        .map((speed, index) => {
+          const gear = index + 1;
+          const ratioValue = preset?.gearRatios[index] ?? drivetrain.overallRatio(gear);
+          const ordinal = gear === 1 ? 'st' : gear === 2 ? 'nd' : gear === 3 ? 'rd' : 'th';
+          return `${gear}${ordinal} ${ratioValue.toFixed(2)}:1 · ${Math.round(speed)} km/h`;
+        })
+        .join(' · ');
+    }
     window.clearTimeout(summaryTimer);
     summaryTimer = window.setTimeout(() => {
       let summary: HeadlessSummary;
@@ -1072,6 +1079,18 @@ export function initializeUi(
     pauseMenuPanel.classList.remove('hidden');
   });
   $('quit-to-setup').addEventListener('click', quitToSetup);
+  $('nuke-garage').addEventListener('click', () => {
+    hideNukeUi();
+    quitToSetup();
+  });
+  $('nuke-retry').addEventListener('click', () => {
+    hideNukeUi();
+    inputEnabled = true;
+    $('touch-controls').classList.add('active');
+    clearControls();
+    pauseMessageTimer(false);
+    actions.restart();
+  });
 
   // ---- Feedback / Bug Report modal ----
   const feedbackOverlay = $('feedback-overlay');
@@ -1368,9 +1387,17 @@ export function updateHud(
   const engineButton = $('engine-toggle') as HTMLButtonElement;
   engineButton.textContent = drivetrain.engineOn ? '● ENGINE ON' : '○ ENGINE OFF';
   engineButton.setAttribute('aria-pressed', String(!drivetrain.engineOn));
+  const isTeslaEv = drivetrain.stats.preset?.id === 'tesla-model-s-plaid';
   const gearEl = $('gear');
-  gearEl.textContent = drivetrain.gear === -1 ? 'R' : drivetrain.gear === 0 ? 'N' : drivetrain.gear.toString();
+  gearEl.textContent = drivetrain.gear === -1
+    ? 'R'
+    : drivetrain.gear === 0
+      ? 'N'
+      : isTeslaEv
+        ? 'F'
+        : drivetrain.gear.toString();
   gearEl.classList.toggle('reverse', drivetrain.gear === -1);
+  gearEl.classList.toggle('forward-ev', isTeslaEv && drivetrain.gear === 1);
   $('rpm').textContent = Math.round(drivetrain.rpm).toLocaleString();
   $('tach-fill').setAttribute('style', `width:${rpmRatio * 100}%`);
 
@@ -1531,4 +1558,37 @@ export function setSetupVisibility(visible: boolean): void {
   $('setup').classList.toggle('hidden', !visible);
   $('hud').classList.toggle('active', !visible);
   $('touch-controls').classList.toggle('active', !visible);
+}
+
+export interface NukeRunStats {
+  distance: number;
+  topSpeedKmh: number;
+  passed: number;
+  streak: number;
+}
+
+export function setNukeWarning(visible: boolean): void {
+  document.getElementById('nuke-warning')?.classList.toggle('active', visible);
+}
+
+export function setNukeFlash(opacity: number): void {
+  const el = document.getElementById('nuke-flash');
+  if (el) el.style.opacity = Math.max(0, Math.min(1, opacity)).toFixed(3);
+}
+
+export function showNukeRunOver(stats: NukeRunStats): void {
+  inputEnabled = false;
+  clearControlsHandler?.();
+  document.getElementById('touch-controls')?.classList.remove('active');
+  document.getElementById('nuke-distance')!.textContent = `${Math.round(stats.distance).toLocaleString()} m`;
+  document.getElementById('nuke-top-speed')!.textContent = `${Math.round(stats.topSpeedKmh)} km/h`;
+  document.getElementById('nuke-passed')!.textContent = stats.passed.toString();
+  document.getElementById('nuke-streak')!.textContent = stats.streak.toString();
+  document.getElementById('nuke-overlay')?.classList.remove('hidden');
+}
+
+export function hideNukeUi(): void {
+  setNukeWarning(false);
+  setNukeFlash(0);
+  document.getElementById('nuke-overlay')?.classList.add('hidden');
 }

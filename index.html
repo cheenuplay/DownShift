@@ -20,6 +20,14 @@
             <p class="intro">Find the bite point. Match your revs. Own the apex.</p>
           </header>
 
+          <label class="clutch-assist-card" for="assist">
+            <input id="assist" type="checkbox" checked />
+            <span class="clutch-assist-copy">
+              <strong>Clutch assist</strong>
+              <small>Prevents stalling, auto-feathers launch bite in 1st/2nd/R, and clutches during shifts. Turn OFF for full manual pedal control.</small>
+            </span>
+          </label>
+
           <nav class="setup-tabs" role="tablist" aria-label="Setup sections">
             <button type="button" class="setup-tab active" data-setup-tab="garage" role="tab" aria-selected="true">Garage</button>
             <button type="button" class="setup-tab" data-setup-tab="tuning" role="tab" aria-selected="false">Tuning</button>
@@ -74,7 +82,6 @@
                 <label>Clutch release <output id="clutch-release-value">0.30 s</output><input id="clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
                 <label>Exhaust effects <output id="setup-exhaust-intensity-value">100%</output><input id="setup-exhaust-intensity" type="range" min="0" max="1.6" step="0.1" value="1" /></label>
               </div>
-              <label class="check-row"><input id="assist" type="checkbox" checked /> Clutch assist (smoother bite zone)</label>
               <p class="setup-help">Tip: Hold <kbd>Space</kbd> while pressing <kbd>Q</kbd>/<kbd>E</kbd> to shift cleanly, then blend off the clutch as you roll onto throttle.</p>
             </div>
 
@@ -192,6 +199,7 @@
       <!-- Center Alerts -->
       <div id="message" role="status"></div>
       <div id="wrong-way" class="wrong-way">WRONG WAY LANE</div>
+      <div id="nuke-warning" class="nuke-warning" role="alert">⚠ INCOMING OBJECT DETECTED</div>
 
       <!-- Bottom Center: Digital Motorsport Dash Cluster -->
       <div class="dash-cluster">
@@ -368,6 +376,26 @@
             <button id="feedback-submit" type="submit" class="primary">Send report</button>
           </div>
         </form>
+      </section>
+    </div>
+
+    <!-- ============ NUKE EASTER EGG FLASH & RUN OVER ============ -->
+    <div id="nuke-flash" class="nuke-flash" aria-hidden="true"></div>
+    <div id="nuke-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="nuke-title">
+      <section class="panel nuke-panel">
+        <p class="eyebrow nuke-eyebrow">☢ RUN OVER · INCOMING STRIKE CONFIRMED</p>
+        <h2 id="nuke-title">No Automatic Allowed</h2>
+        <p class="nuke-sub">DownShift only respects a third pedal. Next time, bring a real stick shift.</p>
+        <div class="nuke-stats">
+          <span>DISTANCE <b id="nuke-distance">0 m</b></span>
+          <span>TOP SPEED <b id="nuke-top-speed">0 km/h</b></span>
+          <span>PASSED <b id="nuke-passed">0</b></span>
+          <span>CLEAN STREAK <b id="nuke-streak">0</b></span>
+        </div>
+        <div class="nuke-actions">
+          <button id="nuke-garage" type="button" class="primary">Drive a Real Manual</button>
+          <button id="nuke-retry" type="button" class="secondary">Try Again</button>
+        </div>
       </section>
     </div>
 

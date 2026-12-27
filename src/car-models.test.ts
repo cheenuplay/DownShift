@@ -50,4 +50,14 @@ describe('procedural vehicle models', () => {
     expect(frontWheel.rotation.x).toBeCloseTo(0.4);
     expect(brakeLight.material.emissiveIntensity).toBeGreaterThan(1);
   });
+
+  it('builds the Tesla Model S Plaid without exhaust tips within the triangle budget', () => {
+    const preset = getCarPreset('tesla-model-s-plaid');
+    if (!preset) throw new Error('Expected the Tesla Model S Plaid preset');
+    const model = buildCarModel(preset);
+    expect(model.getObjectByName('body')).toBeInstanceOf(THREE.Mesh);
+    expect(model.getObjectByName('exhaust_1')).toBeUndefined();
+    expect(model.getObjectByName('panoramic_roof')).toBeInstanceOf(THREE.Mesh);
+    expect(triangleCount(model)).toBeLessThan(3000);
+  });
 });

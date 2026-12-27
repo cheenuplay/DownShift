@@ -113,7 +113,48 @@ h3 {
   color: #dce4d8;
 }
 h3 span { color: #8c9c90; font: 600 9px var(--mono); }
-.intro { color: #a7b4a8; font-size: 13px; margin: 0 0 14px; }
+.intro { color: #a7b4a8; font-size: 13px; margin: 0 0 12px; }
+
+/* Prominent Clutch Assist Toggle at Top of Garage */
+.clutch-assist-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, rgba(200, 240, 82, 0.12), rgba(20, 32, 26, 0.72));
+  border: 1px solid rgba(200, 240, 82, 0.38);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color .15s, background .15s;
+}
+.clutch-assist-card:hover {
+  border-color: var(--lime);
+  background: linear-gradient(135deg, rgba(200, 240, 82, 0.18), rgba(20, 32, 26, 0.8));
+}
+.clutch-assist-card input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--lime);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.clutch-assist-copy {
+  display: grid;
+  gap: 2px;
+}
+.clutch-assist-copy strong {
+  color: var(--lime);
+  font: 800 11px/1.2 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.clutch-assist-copy small {
+  color: #cdd8ce;
+  font: 500 10px/1.38 var(--mono);
+}
 
 /* Setup Tabs */
 .setup-tabs {
@@ -622,6 +663,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   color: var(--amber);
   text-shadow: 0 0 18px rgba(255, 170, 59, 0.45);
 }
+.dial-gear.forward-ev {
+  color: var(--cyan);
+  text-shadow: 0 0 20px rgba(92, 225, 230, 0.55);
+}
 .dial-speed { font: 800 22px/1 var(--mono); color: #f4f7f1; margin-top: 2px; }
 .dial-speed small { font-size: 10px; color: #96a498; margin-left: 3px; }
 .dial-rpm { font: 600 10px var(--mono); color: #9aa89b; margin-top: 1px; }
@@ -687,6 +732,94 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   letter-spacing: 0.1em;
 }
 .wrong-way.active { display: block; }
+
+/* Nuke Easter Egg Warning, Flash, and Run Over Screen */
+.nuke-warning {
+  position: absolute;
+  left: 50%;
+  top: 158px;
+  transform: translateX(-50%);
+  display: none;
+  padding: 9px 18px;
+  border-radius: 8px;
+  color: #fff6e6;
+  background: rgba(168, 22, 16, 0.92);
+  border: 2px solid #ffb347;
+  box-shadow: 0 0 26px rgba(255, 84, 32, 0.65);
+  font: 900 13px var(--mono);
+  letter-spacing: 0.14em;
+  animation: nuke-pulse 0.35s ease-in-out infinite alternate;
+}
+.nuke-warning.active { display: block; }
+@keyframes nuke-pulse {
+  from { transform: translateX(-50%) scale(1); filter: brightness(1); }
+  to { transform: translateX(-50%) scale(1.06); filter: brightness(1.3); }
+}
+
+.nuke-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 45%, #ffffff 0%, #fff0b8 42%, #ff7a1f 85%, #8f1a06 100%);
+}
+
+#nuke-overlay {
+  z-index: 7;
+  background: radial-gradient(circle at 50% 45%, rgba(82, 24, 8, 0.65), rgba(8, 6, 5, 0.94));
+}
+.nuke-panel {
+  max-width: 470px;
+  width: 100%;
+  text-align: center;
+  border-color: rgba(255, 98, 42, 0.6);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 50px rgba(255, 98, 42, 0.28);
+}
+.nuke-eyebrow {
+  color: #ff9c42;
+  letter-spacing: 0.16em;
+}
+#nuke-title {
+  margin: 10px 0 8px;
+  font-size: clamp(28px, 5vw, 42px);
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  color: #fff3df;
+  text-transform: uppercase;
+  text-shadow: 0 0 28px rgba(255, 110, 42, 0.55);
+}
+.nuke-sub {
+  margin: 0 0 18px;
+  color: #d6c5b3;
+  font: 600 12px/1.5 var(--mono);
+}
+.nuke-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.nuke-stats span {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 150, 80, 0.22);
+  color: #b7a99b;
+  font: 700 10px var(--mono);
+  letter-spacing: 0.08em;
+}
+.nuke-stats b {
+  display: block;
+  margin-top: 3px;
+  color: #ffcf7a;
+  font-size: 16px;
+}
+.nuke-actions {
+  display: grid;
+  gap: 10px;
+}
 
 .key-hints {
   position: absolute;

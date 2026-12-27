@@ -192,7 +192,7 @@ export class Drivetrain {
     this.holdAutoDownshiftAfterCrash = false;
     this.autoDownshiftArmedAfterCrash = false;
     if (this.transmissionKind === 'manual') {
-      if (this.clutchAssist) this.shiftTimer = 0.3;
+      if (this.clutchAssist) this.shiftTimer = 0.2;
     } else {
       this.shiftCutTimer = (this.stats.preset?.transmission.shiftTimeMs ?? 0) / 1000;
     }
@@ -339,80 +339,113 @@ export class Drivetrain {
       if (
         this.gear !== 0 &&
         thr > 0 &&
-        this.rpm < this.idleRpm &&
+        this.rpm < this.idleRpm * (this.clutchAssist && absSpeed < 8 ? 1.8 : 1) &&
         (!manual || this.clutchAssist)
       ) {
         const idleTorque = s.preset
           ? torqueAtRpm(s.preset, this.idleRpm, this.boost)
-          : this.peakTorque * 0.58;
-        engineTorque = Math.max(engineTorque, idleTorque * thr);
+          : this.peakTorque * 0.72;
+        engineTorque = Math.max(engineTorque, idleTorque * thr * (this.clutchAssist ? 1.15 : 1));
       }
     }
 
+    const isTeslaEv = s.preset?.id === 'tesla-model-s-plaid';
     let clutchTorque = 0;
     let locked = false;
     if (this.engineOn && !this.stalled) {
-      let effectiveEngagement = engagement;
-      if (manual && this.clutchAssist && this.gear !== 0 && this.gear <= 2 && wheelRpm < this.idleRpm) {
-        effectiveEngagement *= 0.55;
-      }
-      if (!manual && this.gear !== 0 && absSpeed < 4) {
-        effectiveEngagement *= Math.max(thr > 0 ? 0.45 : 0.02, clamp(absSpeed / 4, 0, 1));
-      }
-      const capacity = this.peakTorque * 2.2 * effectiveEngagement * effectiveEngagement;
-      const slip = this.rpm - wheelRpm;
-      if (this.gear !== 0 && effectiveEngagement > 0.02) {
-        if (wheelRpm > s.redline * 1.25) {
-          this.stalled = true;
-          this.rpm = 0;
-          clutchTorque = 0;
-          this.events.push('Engine blown by over-rev!');
-        } else if (
-          effectiveEngagement > 0.97 &&
-          absSpeed < 2 &&
-          manual &&
-          Math.abs(thr) < 0.2
-        ) {
-          this.stalled = true;
-          this.rpm = 0;
-          clutchTorque = 0;
-          this.events.push('STALLED! Press clutch');
-        } else if (effectiveEngagement > 0.97 && Math.abs(slip) < 60 && Math.abs(engineTorque) < capacity) {
-          this.rpm = wheelRpm;
-          clutchTorque = engineTorque;
-          locked = true;
-        } else if (engineTorque <= 0 && slip > 60) {
-          this.rpm = Math.max(0, this.rpm + (engineTorque / engineInertia(s.hp)) * 9.549 * dt);
-        } else {
-          const slipTorque = capacity * Math.tanh(slip / 60);
-          clutchTorque = slipTorque;
-          const inertia = engineInertia(s.hp);
-          this.rpm = Math.max(0, this.rpm + ((engineTorque - clutchTorque) / inertia) * 9.549 * dt);
-        }
-        if (locked && wheelRpm > s.redline * 1.25) {
-          this.stalled = true;
-          this.rpm = 0;
-          clutchTorque = 0;
-          this.events.push('Engine blown by over-rev!');
-        } else if (this.rpm < 350 && effectiveEngagement > 0.97) {
-          this.stalled = true;
-          this.rpm = 0;
-          clutchTorque = 0;
-          this.events.push('STALLED! Press clutch');
-        }
+      if (isTeslaEv && this.gear !== 0) {
+        // Direct-drive tri-motor EV: zero clutch slip, instant smooth torque, never stalls!
+        this.rpm = Math.max(this.idleRpm, wheelRpm);
+        clutchTorque = engineTorque;
+        locked = true;
       } else {
-        const inertia = engineInertia(s.hp);
-        this.rpm = Math.max(0, this.rpm + (engineTorque / inertia) * 9.549 * dt);
-        this.rpm = Math.min(this.rpm, s.redline * 1.08);
-        if (this.gear === 0 && thr < 0.05) {
-          this.rpm += (this.idleRpm - this.rpm) * (1 - Math.exp(-dt / 0.2));
+        let effectiveEngagement = engagement;
+        if (manual && this.clutchAssist && this.gear !== 0 && this.gear <= 2 && wheelRpm < this.idleRpm) {
+          // Smoother, stronger bite-point coupling so every car launches briskly instead of bogging down!
+          effectiveEngagement *= 0.86;
+        }
+        if (!manual && this.gear !== 0 && absSpeed < 4) {
+          effectiveEngagement *= Math.max(thr > 0 ? 0.82 : 0.04, clamp(absSpeed / 4, 0, 1));
+        }
+        const capacity = this.peakTorque * 2.2 * effectiveEngagement * effectiveEngagement;
+        const slip = this.rpm - wheelRpm;
+        if (this.gear !== 0 && effectiveEngagement > 0.02) {
+          if (wheelRpm > s.redline * 1.25) {
+            this.stalled = true;
+            this.rpm = 0;
+            clutchTorque = 0;
+            this.events.push('Engine blown by over-rev!');
+          } else if (
+            effectiveEngagement > 0.97 &&
+            absSpeed < 2 &&
+            manual &&
+            Math.abs(thr) < 0.2
+          ) {
+            this.stalled = true;
+            this.rpm = 0;
+            clutchTorque = 0;
+            this.events.push('STALLED! Press clutch');
+          } else if (effectiveEngagement > 0.97 && Math.abs(slip) < 60 && Math.abs(engineTorque) < capacity) {
+            this.rpm = wheelRpm;
+            clutchTorque = engineTorque;
+            locked = true;
+          } else if (engineTorque <= 0 && slip > 60) {
+            this.rpm = Math.max(0, this.rpm + (engineTorque / engineInertia(s.hp)) * 9.549 * dt);
+          } else {
+            let slipTorque = capacity * Math.tanh(slip / 60);
+            if (
+              manual &&
+              this.clutchAssist &&
+              thr > 0 &&
+              (this.gear === -1 || (this.gear >= 1 && this.gear <= 2)) &&
+              wheelRpm < this.idleRpm * 1.4 &&
+              this.rpm < this.idleRpm * 2.0 &&
+              slipTorque > 0
+            ) {
+              // Feather launch slip smoothly: transmit ~92% of engine torque to the wheels
+              // while letting the engine rev cleanly into the power band instead of bogging down!
+              slipTorque = Math.min(slipTorque, Math.max(0, engineTorque * 0.92));
+            }
+            clutchTorque = slipTorque;
+            const inertia = engineInertia(s.hp);
+            this.rpm = Math.max(0, this.rpm + ((engineTorque - clutchTorque) / inertia) * 9.549 * dt);
+          }
+          if (locked && wheelRpm > s.redline * 1.25) {
+            this.stalled = true;
+            this.rpm = 0;
+            clutchTorque = 0;
+            this.events.push('Engine blown by over-rev!');
+          } else if (this.rpm < 350 && effectiveEngagement > 0.97) {
+            this.stalled = true;
+            this.rpm = 0;
+            clutchTorque = 0;
+            this.events.push('STALLED! Press clutch');
+          }
+        } else {
+          if (manual && this.clutchAssist && this.shiftTimer > 0 && this.gear > 0) {
+            // Smooth rev-match toward the target gear's wheel speed during assisted shifts
+            const targetRpm = Math.max(this.idleRpm, wheelRpm);
+            this.rpm += (targetRpm - this.rpm) * (1 - Math.exp(-dt / 0.08));
+          } else {
+            const inertia = engineInertia(s.hp);
+            this.rpm = Math.max(0, this.rpm + (engineTorque / inertia) * 9.549 * dt);
+            this.rpm = Math.min(this.rpm, s.redline * 1.08);
+            if (this.gear === 0 && thr < 0.05) {
+              this.rpm += (this.idleRpm - this.rpm) * (1 - Math.exp(-dt / 0.2));
+            }
+          }
         }
       }
     } else {
       this.slipRpm = 0;
       this.rpm = 0;
     }
-    if (this.stalled && !wasStalled) {
+    // Don't blow or stall automatic EVs (e.g. Tesla Model S Plaid single-speed F/N/R)!
+    if (this.stalled && !manual) {
+      this.stalled = false;
+      this.engineOn = true;
+      this.rpm = this.idleRpm;
+    } else if (this.stalled && !wasStalled) {
       this.engineOn = false;
       this.speed *= 0.6;
     }
@@ -426,18 +459,22 @@ export class Drivetrain {
     if (this.shiftCutTimer > 0 && force > 0) force = 0;
     const lateralFraction = Math.abs(this.lateralAcceleration) / Math.max(1, s.grip * GRAVITY * 1.25);
     const rearShare = Math.max(0.55, 1 - lateralFraction * 0.6);
+    // Launch weight transfer puts extra load on rear tires (and AWD EVs get full 4-wheel traction!)
+    const isAwd = s.preset?.driveLayout === 'AWD';
+    const launchTransfer = isAwd ? 0.96 : Math.min(0.88, rearFraction * 1.28);
     const rearLimit = s.preset
-      ? rearAxleTractionLimit(s.massKg, s.grip * surfaceGrip, rearFraction) * rearShare
-      : Math.max(0, axleMu * surfaceGrip * rearStaticLoad * rearShare);
+      ? rearAxleTractionLimit(s.massKg, s.grip * surfaceGrip, launchTransfer) * rearShare
+      : Math.max(0, axleMu * surfaceGrip * (s.massKg * GRAVITY * Math.min(0.82, rearFraction * 1.28)) * rearShare);
     if (force > rearLimit && force > 0) {
       const excess = force / Math.max(1, rearLimit);
-      force = Math.sign(force) * rearLimit * 0.88;
+      force = Math.sign(force) * rearLimit * 0.95;
       this.wheelSlipRatio = Math.max(0, Math.min(0.5, (excess - 1) * 0.5));
       if (wheelRpm > 0) {
-        this.rpm = Math.min(s.redline * 1.08, wheelRpm * (1 + this.wheelSlipRatio));
+        // Wheelspin lets the engine rev HIGHER than wheel speed — never crush RPM down to wheelRpm!
+        this.rpm = Math.min(s.redline * 1.08, Math.max(this.rpm, wheelRpm * (1 + this.wheelSlipRatio)));
       }
       this.status = 'wheelspin';
-    } else if (previousWheelSlipRatio > 0.01 && wheelRpm > 0) {
+    } else if (previousWheelSlipRatio > 0.01 && wheelRpm > 0 && engagement > 0.97 && wheelRpm >= this.idleRpm) {
       this.rpm = wheelRpm + (this.rpm - wheelRpm) * Math.exp(-dt / 0.16);
     }
     if (this.wheelSlipRatio < 0.0001) this.wheelSlipRatio = 0;
