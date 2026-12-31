@@ -6,11 +6,12 @@ import {
   type TrafficBodyType,
   VEHICLE_RIDE_HEIGHT,
 } from './car-models';
+import { cloneTrafficGlb, preloadTrafficModels } from './car-glb-loader';
 import { LANE_OFFSETS, LoopTrack, ONCOMING_LANE_OFFSETS, SAME_DIRECTION_LANE_OFFSETS } from './track';
 
 const TRAFFIC_COLORS = [0x4c8794, 0xa34b3f, 0xc4c5bd, 0x566a4b, 0x625e84, 0xd4a448, 0x3b4d63];
-const TRAFFIC_SPAWN_AHEAD = 600;
-const MIN_SPAWN_GAP = 34;
+const TRAFFIC_SPAWN_AHEAD = 650;
+const MIN_SPAWN_GAP = 24;
 const TRAFFIC_BODY_TYPES: readonly TrafficBodyType[] = ['hatchback', 'sedan', 'suv'];
 const ONCOMING_BODY_TYPES: readonly TrafficBodyType[] = ['hatchback', 'sedan', 'suv', 'truck'];
 
@@ -36,7 +37,26 @@ export class TrafficManager {
   private oncomingDensity = 3;
   private nightIntensity = 0;
 
-  constructor(private readonly scene: THREE.Scene, private readonly track: LoopTrack) {}
+  constructor(private readonly scene: THREE.Scene, private readonly track: LoopTrack) {
+    void preloadTrafficModels().then(() => {
+      if (this.cars.length > 0) this.rebuildWithGlbs();
+    });
+  }
+
+  private rebuildWithGlbs(): void {
+    for (let i = 0; i < this.cars.length; i += 1) {
+      const car = this.cars[i]!;
+      if (car.mesh.name.startsWith('traffic-glb-')) continue;
+      const color = TRAFFIC_COLORS[i % TRAFFIC_COLORS.length] ?? 0x4c8794;
+      const glbMesh = cloneTrafficGlb(car.bodyType, color, car.length, car.width, i);
+      if (!glbMesh) continue;
+      this.scene.remove(car.mesh);
+      car.mesh = glbMesh;
+      this.applyTrafficHeadlights(car.mesh, this.nightIntensity);
+      this.scene.add(car.mesh);
+      this.place(car);
+    }
+  }
 
   setDensity(density: number, playerDistance = 0): void {
     this.density = Math.max(0, Math.min(10, density));
@@ -61,14 +81,8 @@ export class TrafficManager {
     }
   }
 
-  private applyTrafficHeadlights(root: THREE.Object3D, alpha: number): void {
-    for (const name of ['headlight_-1', 'headlight_1']) {
-      const light = root.getObjectByName(name);
-      if (light instanceof THREE.Mesh && light.material instanceof THREE.MeshStandardMaterial) {
-        light.material.emissiveIntensity = 1.4 + alpha * 3.8;
-      }
-    }
-  }
+  // No boxy floating headlight meshes to toggle on real GLB traffic; skip cleanly!
+  private applyTrafficHeadlights(_root: THREE.Object3D, _alpha: number): void {}
 
   update(dt: number, playerDistance: number): void {
     for (const car of this.cars) {
@@ -114,31 +128,32 @@ export class TrafficManager {
   }
 
   private fillPopulation(playerDistance: number): void {
-    const targetSameDir = Math.min(24, Math.round(this.density * 2.4));
+    // 4 forward lanes (indices 4, 5, 6, 7) -> higher density for true 8-lane expressway weaving!
+    const targetSameDir = Math.min(40, Math.round(this.density * 3.8));
     let sameCount = this.cars.filter((car) => !car.oncoming).length;
     let index = 0;
     while (sameCount < targetSameDir) {
-      const laneIndex = index % SAME_DIRECTION_LANE_OFFSETS.length;
-      const truck = index % 8 === 5;
-      // Outer right lane (3) holds trucks & slower traffic; inner right lane (2) is the faster passing lane!
-      const lane = truck ? 3 : 2 + laneIndex;
+      const laneIndex = index % SAME_DIRECTION_LANE_OFFSETS.length; // 0..3
+      const truck = index % 7 === 5;
+      // Outer lanes (6, 7) carry trucks/vans & slower traffic; inner lanes (4, 5) are faster passing lanes!
+      const lane = truck ? 7 : ONCOMING_LANE_OFFSETS.length + laneIndex;
       const color = TRAFFIC_COLORS[Math.floor(this.track.road.randomAt(playerDistance, index + 7) * TRAFFIC_COLORS.length)] ?? 0x4c8794;
       const bodyType = truck
         ? 'truck'
         : TRAFFIC_BODY_TYPES[
           Math.floor(this.track.road.randomAt(playerDistance, index + 19) * TRAFFIC_BODY_TYPES.length)
         ] ?? 'sedan';
-      // Spread same-direction traffic smoothly from +90m to +620m so your lanes feel alive right away!
-      const spacing = (TRAFFIC_SPAWN_AHEAD - 90) / Math.max(1, targetSameDir);
-      const desired = playerDistance + 90 + index * Math.max(MIN_SPAWN_GAP, spacing)
-        + this.track.road.randomAt(playerDistance, index + 41) * 18;
+      const spacing = (TRAFFIC_SPAWN_AHEAD - 58) / Math.max(1, targetSameDir);
+      const desired = playerDistance + 58 + index * Math.max(MIN_SPAWN_GAP, spacing)
+        + this.track.road.randomAt(playerDistance, index + 41) * 14;
       const distance = this.nextSpawnDistance(lane, desired);
-      const length = truck ? 8 : 4.25;
-      const width = truck ? 2 : 1.82;
-      const mesh = buildTrafficModel(bodyType, color, length, width);
+      const length = truck ? 7.2 : 4.35;
+      const width = truck ? 2.1 : 1.88;
+      const mesh = cloneTrafficGlb(bodyType, color, length, width, index)
+        ?? buildTrafficModel(bodyType, color, length, width);
       this.applyTrafficHeadlights(mesh, this.nightIntensity);
-      // Realistic lane speed hierarchy: lane 2 (passing) faster than lane 3 (outer/trucks)
-      const baseSpeed = truck ? 15 : lane === 2 ? 22 : 18;
+      // Realistic 4-lane speed hierarchy: inner lane 4 fastest -> outer lane 7 slowest!
+      const baseSpeed = truck ? 15 : lane === 4 ? 26 : lane === 5 ? 23 : lane === 6 ? 20 : 17;
       const targetSpeed = baseSpeed + this.track.road.randomAt(distance, index + 31) * 4;
       const car: TrafficCar = {
         mesh,
@@ -162,22 +177,28 @@ export class TrafficManager {
       index += 1;
     }
 
-    const oncomingCount = Math.min(12, this.oncomingDensity);
+    const oncomingCount = Math.min(16, this.oncomingDensity);
     let oncomingIndex = 0;
     while (this.cars.filter((car) => car.oncoming).length < oncomingCount) {
-      const lane = oncomingIndex % ONCOMING_LANE_OFFSETS.length; // 0 or 1 (left side)
+      const lane = oncomingIndex % ONCOMING_LANE_OFFSETS.length; // 0..3 (left 4 lanes)
       const seedIdx = this.cars.length + oncomingIndex;
-      const desired = playerDistance + 380 + oncomingIndex * 95
-        + this.track.road.randomAt(playerDistance, seedIdx + 53) * 80;
+      const desired = playerDistance + 360 + oncomingIndex * 65
+        + this.track.road.randomAt(playerDistance, seedIdx + 53) * 60;
       const distance = this.nextSpawnDistance(lane, desired);
       const bodyType = ONCOMING_BODY_TYPES[
         Math.floor(this.track.road.randomAt(distance, seedIdx + 83) * ONCOMING_BODY_TYPES.length)
       ] ?? 'sedan';
-      const baseSpeed = bodyType === 'truck' ? 16 : lane === 0 ? 22 : 18;
+      const baseSpeed = bodyType === 'truck' ? 16 : lane === 0 ? 25 : lane === 1 ? 22 : 19;
       const speed = baseSpeed + this.track.road.randomAt(distance, seedIdx + 71) * 6;
       const length = bodyType === 'truck' ? 8 : 4.25;
       const width = bodyType === 'truck' ? 2 : 1.82;
-      const mesh = buildTrafficModel(
+      const mesh = cloneTrafficGlb(
+        bodyType,
+        TRAFFIC_COLORS[seedIdx % TRAFFIC_COLORS.length] ?? 0x4c8794,
+        length,
+        width,
+        seedIdx,
+      ) ?? buildTrafficModel(
         bodyType,
         TRAFFIC_COLORS[seedIdx % TRAFFIC_COLORS.length] ?? 0x4c8794,
         length,

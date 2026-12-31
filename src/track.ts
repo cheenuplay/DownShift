@@ -5,10 +5,13 @@ import type { Quality, SceneryDensity } from './map-settings';
 import { createBuildingInteriorMaterial, getPbrLibrary } from './pbr-textures';
 
 export const LANE_WIDTH = 3.6;
-export const SAME_DIRECTION_LANE_OFFSETS = [1.8, 5.4];
-export const ONCOMING_LANE_OFFSETS = [-1.8, -5.4];
+export const MEDIAN_HALF_WIDTH = 0.7;
+export const LANES_PER_SIDE = 4;
+// 4 lanes each side (8 lanes total) divided by a concrete Jersey median barrier!
+export const SAME_DIRECTION_LANE_OFFSETS = [2.5, 6.1, 9.7, 13.3];
+export const ONCOMING_LANE_OFFSETS = [-2.5, -6.1, -9.7, -13.3];
 export const LANE_OFFSETS = [...ONCOMING_LANE_OFFSETS, ...SAME_DIRECTION_LANE_OFFSETS];
-export const ROAD_HALF_WIDTH = LANE_WIDTH * 2;
+export const ROAD_HALF_WIDTH = MEDIAN_HALF_WIDTH + LANE_WIDTH * LANES_PER_SIDE; // 15.1 m (30.2 m total expressway!)
 const SHOULDER_WIDTH = 2.4;
 const CHUNK_LENGTH = 50;
 const ROAD_BEHIND = 100;
@@ -93,6 +96,68 @@ const REFLECTOR_GEOMETRY = new THREE.BoxGeometry(0.16, 0.22, 0.08);
 const LAMP_POLE_GEOMETRY = new THREE.CylinderGeometry(0.09, 0.14, 7.6, 6);
 const LAMP_ARM_GEOMETRY = new THREE.BoxGeometry(2.4, 0.14, 0.14);
 const LAMP_HEAD_GEOMETRY = new THREE.BoxGeometry(0.9, 0.16, 0.34);
+const GANTRY_PILLAR_GEOMETRY = new THREE.CylinderGeometry(0.28, 0.34, 8.2, 8);
+const GANTRY_BEAM_GEOMETRY = new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + SHOULDER_WIDTH * 2 + 2.2, 0.42, 0.42);
+const GUARDRAIL_MATERIAL = new THREE.MeshStandardMaterial({
+  color: 0x9aa4a9,
+  roughness: 0.42,
+  metalness: 0.72,
+  side: THREE.DoubleSide,
+});
+const MEDIAN_BARRIER_MATERIAL = new THREE.MeshStandardMaterial({
+  color: 0x8f9496,
+  roughness: 0.9,
+  metalness: 0.08,
+  side: THREE.DoubleSide,
+});
+const GANTRY_MESSAGES = [
+  ['DOWNSHIFT', 'PASS CLOSE · DON\'T TOUCH'],
+  ['NEXT EXIT', 'APEX PASS  14 KM'],
+  ['KEEP MANUAL', 'HOLD THE BITE POINT'],
+  ['EXIT 39', 'OLD BREAKWATER  2 KM'],
+  ['HIGHWAY 9', 'SHIFT CLEAN · THREAD GAPS'],
+] as const;
+const GANTRY_SIGN_TEXTURES: THREE.CanvasTexture[] = [];
+
+function getGantrySignMaterial(index: number): THREE.MeshStandardMaterial {
+  if (typeof document === 'undefined') {
+    return new THREE.MeshStandardMaterial({ color: 0x164a36, roughness: 0.5 });
+  }
+  const idx = index % GANTRY_MESSAGES.length;
+  let tex = GANTRY_SIGN_TEXTURES[idx];
+  if (!tex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const [top, sub] = GANTRY_MESSAGES[idx]!;
+      ctx.fillStyle = '#124634';
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.strokeStyle = '#f2efe4';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, 492, 108);
+      ctx.fillStyle = '#f5f2e8';
+      ctx.font = 'bold 42px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(top, 256, 48);
+      ctx.fillStyle = '#ffbe55';
+      ctx.font = 'bold 26px Consolas, monospace';
+      ctx.fillText(sub, 256, 90);
+    }
+    tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    GANTRY_SIGN_TEXTURES[idx] = tex;
+  }
+  return new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0x265c42,
+    emissiveIntensity: 0.35,
+    roughness: 0.45,
+    metalness: 0.1,
+  });
+}
 
 function appendQuad(
   positions: number[],
@@ -137,6 +202,8 @@ const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>([
   LAMP_POLE_GEOMETRY,
   LAMP_ARM_GEOMETRY,
   LAMP_HEAD_GEOMETRY,
+  GANTRY_PILLAR_GEOMETRY,
+  GANTRY_BEAM_GEOMETRY,
 ]);
 const SHARED_MATERIALS = new Set<THREE.Material>([
   ROAD_MATERIAL,
@@ -147,6 +214,8 @@ const SHARED_MATERIALS = new Set<THREE.Material>([
   POST_MATERIAL,
   REFLECTOR_MATERIAL,
   LAMP_HEAD_MATERIAL,
+  GUARDRAIL_MATERIAL,
+  MEDIAN_BARRIER_MATERIAL,
   BUILDING_INTERIOR_MAT,
 ]);
 
@@ -312,13 +381,42 @@ export class LoopTrack {
     const edgePositions: number[] = [];
     const markingPositions: number[] = [];
     const centerPositions: number[] = [];
+    const guardrailPositions: number[] = [];
+    const medianPositions: number[] = [];
 
     for (let distance = start; distance < end; distance += 2) {
       const nextDist = Math.min(end, distance + 2);
       const localA = (offset: number): THREE.Vector3 => this.road.sample(distance, offset).position.sub(middlePosition);
       const localB = (offset: number): THREE.Vector3 => this.road.sample(nextDist, offset).position.sub(middlePosition);
 
-      appendQuad(terrainPositions, localA(-125), localB(-125), localB(125), localA(125));
+      // Continuous steel W-beam highway guardrails along both outer shoulders!
+      for (const side of [-1, 1]) {
+        const railOffset = side * (ROAD_HALF_WIDTH + SHOULDER_WIDTH - 0.12);
+        const aLow = localA(railOffset);
+        const bLow = localB(railOffset);
+        const aHigh = aLow.clone();
+        const bHigh = bLow.clone();
+        aLow.y += 0.42;
+        bLow.y += 0.42;
+        aHigh.y += 0.78;
+        bHigh.y += 0.78;
+        appendQuad(guardrailPositions, aLow, bLow, bHigh, aHigh);
+      }
+
+      // Concrete Jersey median barrier dividing 4 oncoming lanes from 4 forward lanes
+      const mLeftA = localA(-0.42);
+      const mLeftB = localB(-0.42);
+      const mRightA = localA(0.42);
+      const mRightB = localB(0.42);
+      const mTopLeftA = localA(-0.18); mTopLeftA.y += 0.92;
+      const mTopLeftB = localB(-0.18); mTopLeftB.y += 0.92;
+      const mTopRightA = localA(0.18); mTopRightA.y += 0.92;
+      const mTopRightB = localB(0.18); mTopRightB.y += 0.92;
+      appendQuad(medianPositions, mLeftA, mLeftB, mTopLeftB, mTopLeftA);
+      appendQuad(medianPositions, mTopRightA, mTopRightB, mRightB, mRightA);
+      appendQuad(medianPositions, mTopLeftA, mTopLeftB, mTopRightB, mTopRightA);
+
+      appendQuad(terrainPositions, localA(-150), localB(-150), localB(150), localA(150));
       appendQuad(
         shoulderPositions,
         localA(-ROAD_HALF_WIDTH - SHOULDER_WIDTH),
@@ -334,18 +432,19 @@ export class LoopTrack {
         localA(ROAD_HALF_WIDTH),
         roadUvs,
         0,
-        1,
+        2.5,
         distance / 12,
         nextDist / 12,
       );
 
-      for (const line of [-0.14, 0.14]) {
+      // Solid yellow shoulder stripes flanking the concrete Jersey median
+      for (const line of [-MEDIAN_HALF_WIDTH - 0.14, MEDIAN_HALF_WIDTH + 0.14]) {
         appendQuad(
           centerPositions,
-          localA(line - 0.05),
-          localB(line - 0.05),
-          localB(line + 0.05),
-          localA(line + 0.05),
+          localA(line - 0.06),
+          localB(line - 0.06),
+          localB(line + 0.06),
+          localA(line + 0.06),
         );
       }
 
@@ -359,8 +458,17 @@ export class LoopTrack {
         );
       }
 
+      // Dashed white lane dividers between all 4 lanes on EACH side (6 dashed lines total!)
       if (Math.floor(distance / 8) % 2 === 0) {
-        for (const line of [-LANE_WIDTH, LANE_WIDTH]) {
+        const laneDividers = [
+          -(MEDIAN_HALF_WIDTH + LANE_WIDTH),
+          -(MEDIAN_HALF_WIDTH + LANE_WIDTH * 2),
+          -(MEDIAN_HALF_WIDTH + LANE_WIDTH * 3),
+          MEDIAN_HALF_WIDTH + LANE_WIDTH,
+          MEDIAN_HALF_WIDTH + LANE_WIDTH * 2,
+          MEDIAN_HALF_WIDTH + LANE_WIDTH * 3,
+        ];
+        for (const line of laneDividers) {
           appendQuad(
             markingPositions,
             localA(line - 0.055),
@@ -410,6 +518,13 @@ export class LoopTrack {
     edges.position.y = 0.015;
     group.add(edges);
 
+    const guardrails = new THREE.Mesh(geometryFromPositions(guardrailPositions), GUARDRAIL_MATERIAL);
+    group.add(guardrails);
+
+    const median = new THREE.Mesh(geometryFromPositions(medianPositions), MEDIAN_BARRIER_MATERIAL);
+    median.receiveShadow = true;
+    group.add(median);
+
     this.addRoadsideFurniture(group, chunkId, start, middlePosition);
     this.addChunkScenery(group, chunkId, start, middlePosition, biomeColors, middle.biome);
     return group;
@@ -450,24 +565,49 @@ export class LoopTrack {
     }
     group.add(posts, reflectors);
 
-    // Tall alternating highway streetlights for dramatic night/sunset driving
+    // Double-arm highway streetlights mounted right on the center Jersey median (like Gappin!)
     if (this.quality !== 'fast') {
-      const lampSide = chunkId % 2 === 0 ? 1 : -1;
       const lampDist = start + CHUNK_LENGTH * 0.5;
       const lampSample = this.road.sampleAt(lampDist);
-      const lampBase = this.road.sample(lampDist, lampSide * (ROAD_HALF_WIDTH + SHOULDER_WIDTH + 0.65)).position.sub(middlePosition);
+      const lampBase = this.road.sample(lampDist, 0).position.sub(middlePosition);
       const lampGroup = new THREE.Group();
       lampGroup.position.copy(lampBase);
       lampGroup.rotation.y = lampSample.heading;
 
       const pole = new THREE.Mesh(LAMP_POLE_GEOMETRY, POST_MATERIAL);
-      pole.position.y = 3.8;
-      const arm = new THREE.Mesh(LAMP_ARM_GEOMETRY, POST_MATERIAL);
-      arm.position.set(-lampSide * 1.15, 7.55, 0);
-      const head = new THREE.Mesh(LAMP_HEAD_GEOMETRY, LAMP_HEAD_MATERIAL);
-      head.position.set(-lampSide * 2.15, 7.45, 0);
-      lampGroup.add(pole, arm, head);
+      pole.position.y = 4.2;
+      const armLeft = new THREE.Mesh(LAMP_ARM_GEOMETRY, POST_MATERIAL);
+      armLeft.position.set(-1.35, 7.95, 0);
+      const headLeft = new THREE.Mesh(LAMP_HEAD_GEOMETRY, LAMP_HEAD_MATERIAL);
+      headLeft.position.set(-2.35, 7.85, 0);
+      const armRight = new THREE.Mesh(LAMP_ARM_GEOMETRY, POST_MATERIAL);
+      armRight.position.set(1.35, 7.95, 0);
+      const headRight = new THREE.Mesh(LAMP_HEAD_GEOMETRY, LAMP_HEAD_MATERIAL);
+      headRight.position.set(2.35, 7.85, 0);
+      lampGroup.add(pole, armLeft, headLeft, armRight, headRight);
       group.add(lampGroup);
+
+      // Highway overhead gantry truss & glowing green expressway signboard every 400 m!
+      if (chunkId >= 2 && chunkId % 8 === 2) {
+        const gDist = start + CHUNK_LENGTH * 0.5;
+        const gSample = this.road.sampleAt(gDist);
+        const gBase = this.road.sample(gDist, 0).position.sub(middlePosition);
+        const gantry = new THREE.Group();
+        gantry.position.copy(gBase);
+        gantry.rotation.y = gSample.heading;
+        const span = ROAD_HALF_WIDTH + SHOULDER_WIDTH + 0.9;
+        const leftPillar = new THREE.Mesh(GANTRY_PILLAR_GEOMETRY, POST_MATERIAL);
+        leftPillar.position.set(-span, 4.1, 0);
+        const rightPillar = new THREE.Mesh(GANTRY_PILLAR_GEOMETRY, POST_MATERIAL);
+        rightPillar.position.set(span, 4.1, 0);
+        const beam = new THREE.Mesh(GANTRY_BEAM_GEOMETRY, POST_MATERIAL);
+        beam.position.set(0, 7.6, 0);
+        const signMat = getGantrySignMaterial(Math.floor(chunkId / 8));
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.2, 0.28), signMat);
+        sign.position.set(2.4, 7.8, 0.28);
+        gantry.add(leftPillar, rightPillar, beam, sign);
+        group.add(gantry);
+      }
 
       // Occasional modern glass tower / showroom with real 3D GLSL Interior Mapping!
       if (chunkId % 3 === 1 && chunkId >= 1) {

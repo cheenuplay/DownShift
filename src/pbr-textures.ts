@@ -145,25 +145,7 @@ function buildAsphaltSet(): PbrTextureSet {
     rCtx.fill();
   }
 
-  // Painted directional lane chevrons (left 2 oncoming ↓, right 2 forward ↑)
-  aCtx.fillStyle = 'rgba(235, 232, 210, 0.28)';
-  const drawChevron = (cx: number, cy: number, up: boolean) => {
-    const dir = up ? -1 : 1;
-    aCtx.beginPath();
-    aCtx.moveTo(cx, cy + dir * 20);
-    aCtx.lineTo(cx - 11, cy - dir * 2);
-    aCtx.lineTo(cx - 5, cy - dir * 2);
-    aCtx.lineTo(cx - 5, cy - dir * 18);
-    aCtx.lineTo(cx + 5, cy - dir * 18);
-    aCtx.lineTo(cx + 5, cy - dir * 2);
-    aCtx.lineTo(cx + 11, cy - dir * 2);
-    aCtx.closePath();
-    aCtx.fill();
-  };
-  drawChevron(32, 128, false);
-  drawChevron(96, 128, false);
-  drawChevron(160, 128, true);
-  drawChevron(224, 128, true);
+  // Clean asphalt texture (no baked lane chevrons, since geometry tiles cleanly across 8 lanes!)
 
   return {
     map: makeTexture(albedo, true),

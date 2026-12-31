@@ -30,10 +30,20 @@ import {
   presetGearSpeedAtRedline,
 } from './vehicle-dynamics';
 
+import {
+  buildReceiptShareText,
+  formatTimer,
+  type GameMode,
+  type GapEvent,
+  type GappingScorer,
+  type RunReceipt,
+  type TrafficTier,
+} from './gapping-score';
+
 type BindingAction =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'clutch'
   | 'shiftUp' | 'shiftDown' | 'camera' | 'mute' | 'pause' | 'handbrake' | 'engine';
-type CameraMode = 'chase' | 'hood';
+export type CameraMode = 'chase' | 'hood' | 'cabin';
 type VolumeChannel = 'master' | 'engine' | 'effects';
 const SETTINGS_STORAGE_KEY = 'gearUpDownShiftSettingsV2';
 const VEHICLE_STORAGE_KEY = 'gearUpDownShiftVehicle';
@@ -237,6 +247,9 @@ export interface UiActions {
   setExhaustIntensity(value: number): void;
   trafficDensity(value: number): void;
   oncomingDensity(value: number): void;
+  setMode(mode: GameMode): void;
+  setTrafficTier(tier: TrafficTier): void;
+  endRun(): void;
   clutchAssist(enabled: boolean): void;
   setAbs(enabled: boolean): void;
   setBillboards(enabled: boolean): void;
@@ -316,6 +329,58 @@ export function initializeUi(
   const setup = $('setup');
   const menu = $('menu');
   const seed = $('road-seed') as HTMLInputElement;
+
+  // Slide-over Garage Drawer (keeps full-bleed 3D title screen clean!)
+  const garageBackdrop = $('garage-backdrop');
+  const openGarage = (): void => { garageBackdrop.classList.remove('hidden'); };
+  const closeGarage = (): void => { garageBackdrop.classList.add('hidden'); };
+  $('open-garage').addEventListener('click', openGarage);
+  $('close-garage').addEventListener('click', closeGarage);
+  garageBackdrop.addEventListener('click', (event) => {
+    if (event.target === garageBackdrop) closeGarage();
+  });
+
+  let settingsOpenedFromMenu = false;
+  $('open-settings-setup').addEventListener('click', () => {
+    settingsOpenedFromMenu = true;
+    pauseMenuPanel.classList.add('hidden');
+    settingsPanel.classList.remove('hidden');
+    pauseOverlay.classList.remove('hidden');
+  });
+
+  // Wire Game Mode (Ranked 3:00 / Endless) & Traffic Tier (Light / Normal / Rush)
+  let selectedMode: GameMode = 'ranked';
+  const startBtn = $('start');
+  const syncStartLabel = (): void => {
+    const sub = document.getElementById('start-mode-sub');
+    if (sub) sub.textContent = selectedMode === 'ranked' ? 'Ranked 3:00' : 'Endless';
+    else startBtn.textContent = selectedMode === 'ranked' ? 'Start Ranked 3:00' : 'Start Endless';
+  };
+  document.querySelectorAll<HTMLButtonElement>('[data-game-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode: GameMode = btn.dataset.gameMode === 'endless' ? 'endless' : 'ranked';
+      selectedMode = mode;
+      document.querySelectorAll<HTMLButtonElement>('[data-game-mode]').forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      actions.setMode(mode);
+      syncStartLabel();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-traffic-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.dataset.trafficTier;
+      const tier: TrafficTier = raw === 'light' || raw === 'rush' ? raw : 'normal';
+      document.querySelectorAll<HTMLButtonElement>('[data-traffic-tier]').forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      actions.setTrafficTier(tier);
+    });
+  });
 
   // Wire sleek Garage / Tuning / World / Traffic tabs
   const tabButtons = document.querySelectorAll<HTMLButtonElement>('[data-setup-tab]');
@@ -573,6 +638,14 @@ export function initializeUi(
       lastPaintColor = paintColor;
     }
     $('vehicle-name').textContent = preset?.name ?? 'Custom build';
+    const topName = document.getElementById('topbar-car-name');
+    const topMeta = document.getElementById('topbar-car-meta');
+    if (topName) topName.textContent = preset?.name ?? 'Custom build';
+    if (topMeta) {
+      topMeta.textContent = preset
+        ? `${preset.peakPowerHp} hp · ${preset.driveLayout} · ${preset.id === 'tesla-model-s-plaid' ? 'R/N/F EV' : `${preset.gearRatios.length}MT`}`
+        : `${stats.hp} hp · Manual`;
+    }
     const gearSpeeds = preset
       ? preset.gearRatios.map((_, index) => presetGearSpeedAtRedline(preset, index + 1))
       : [1, 2, 3, 4, 5, 6].map((gear) => gearSpeedAtRedline(gear, stats.gearing ?? 1));
@@ -618,7 +691,7 @@ export function initializeUi(
       console.error('Unable to save selected vehicle:', error);
     }
     updateStats();
-    $('start').textContent = 'Start in neutral';
+    syncStartLabel();
   });
   paintSwatches.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
@@ -657,7 +730,7 @@ export function initializeUi(
   for (const input of Object.values(statsInput)) input.addEventListener('input', updateStats);
   engineType.addEventListener('change', updateStats);
   updateStats();
-  $('start').textContent = 'Start in neutral';
+  syncStartLabel();
 
   // ---- Map settings (setup + pause) ----
   const mapBiome = $('map-biome') as HTMLSelectElement;
@@ -1024,6 +1097,38 @@ export function initializeUi(
   });
   refreshGripReadout();
 
+  document.querySelectorAll<HTMLButtonElement>('[data-quick-time]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.quickTime;
+      const hour = mode === 'night' ? 22 : mode === 'sunset' ? 18 : 12;
+      const tod = mode === 'night' || mode === 'sunset' ? mode : 'day';
+      actions.updateMapSettings({ timeOfDay: tod, hour });
+      document.querySelectorAll<HTMLButtonElement>('[data-quick-time]').forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      renderMapSettings(actions.getMapSettings());
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-quick-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const label = btn.dataset.quickMap;
+      const preset = MAP_PRESETS.find((p) => p.label === label);
+      if (!preset) return;
+      actions.updateMapSettings({
+        ...preset.settings,
+        mapSource: 'preset',
+        presetName: preset.label,
+      });
+      document.querySelectorAll<HTMLButtonElement>('[data-quick-map]').forEach((other) => {
+        other.classList.toggle('active', other === btn);
+      });
+      renderMapSettings(actions.getMapSettings());
+    });
+  });
+
   const density = $('density') as HTMLInputElement;
   const densityOutput = $('density-value');
   density.addEventListener('input', () => {
@@ -1045,6 +1150,7 @@ export function initializeUi(
     input.addEventListener('input', () => updateClutchRelease(input.value));
   }
   $('start').addEventListener('click', () => {
+    closeGarage();
     setup.classList.add('hidden');
     $('hud').classList.add('active');
     $('touch-controls').classList.add('active');
@@ -1071,14 +1177,51 @@ export function initializeUi(
     actions.restart();
   });
   $('open-settings').addEventListener('click', () => {
+    settingsOpenedFromMenu = false;
     pauseMenuPanel.classList.add('hidden');
     settingsPanel.classList.remove('hidden');
   });
   $('settings-back').addEventListener('click', () => {
     settingsPanel.classList.add('hidden');
-    pauseMenuPanel.classList.remove('hidden');
+    if (settingsOpenedFromMenu) {
+      settingsOpenedFromMenu = false;
+      pauseOverlay.classList.add('hidden');
+    } else {
+      pauseMenuPanel.classList.remove('hidden');
+    }
   });
   $('quit-to-setup').addEventListener('click', quitToSetup);
+  $('end-run-receipt').addEventListener('click', () => {
+    pauseOverlay.classList.add('hidden');
+    clearControls();
+    actions.endRun();
+  });
+  $('receipt-retry').addEventListener('click', () => {
+    hideReceipt();
+    inputEnabled = true;
+    $('touch-controls').classList.add('active');
+    clearControls();
+    pauseMessageTimer(false);
+    actions.restart();
+  });
+  $('receipt-garage').addEventListener('click', () => {
+    hideReceipt();
+    quitToSetup();
+  });
+  $('receipt-share').addEventListener('click', () => {
+    if (!lastReceiptShareText) return;
+    void navigator.clipboard.writeText(lastReceiptShareText);
+    showMessage('Run stats copied!');
+  });
+  const cycleCamera = (): void => {
+    const order: CameraMode[] = ['chase', 'hood', 'cabin'];
+    const current = (cameraMode.value as CameraMode) || 'chase';
+    const next = order[(order.indexOf(current) + 1) % order.length] ?? 'chase';
+    cameraMode.value = next;
+    $('hud-camera').textContent = `CAM: ${next.toUpperCase()}`;
+    actions.setCameraMode(next);
+  };
+  $('hud-camera').addEventListener('click', cycleCamera);
   $('nuke-garage').addEventListener('click', () => {
     hideNukeUi();
     quitToSetup();
@@ -1138,7 +1281,11 @@ export function initializeUi(
     });
   });
   cameraMode.addEventListener('change', () => {
-    actions.setCameraMode(cameraMode.value === 'hood' ? 'hood' : 'chase');
+    const mode: CameraMode = cameraMode.value === 'hood' || cameraMode.value === 'cabin'
+      ? cameraMode.value
+      : 'chase';
+    $('hud-camera').textContent = `CAM: ${mode.toUpperCase()}`;
+    actions.setCameraMode(mode);
   });
   for (const channel of ['master', 'engine', 'effects'] as const) {
     const slider = $(`${channel}-volume`) as HTMLInputElement;
@@ -1308,8 +1455,7 @@ export function initializeUi(
     if (action === 'shiftUp') shiftHandler?.(1);
     if (action === 'shiftDown') shiftHandler?.(-1);
     if (action === 'camera') {
-      cameraMode.value = cameraMode.value === 'hood' ? 'chase' : 'hood';
-      actions.setCameraMode(cameraMode.value === 'hood' ? 'hood' : 'chase');
+      cycleCamera();
     }
     if (action === 'mute') actions.toggleMute();
   });
@@ -1395,7 +1541,7 @@ export function updateHud(
       ? 'N'
       : isTeslaEv
         ? 'F'
-        : drivetrain.gear.toString();
+        : `M${drivetrain.gear}`;
   gearEl.classList.toggle('reverse', drivetrain.gear === -1);
   gearEl.classList.toggle('forward-ev', isTeslaEv && drivetrain.gear === 1);
   $('rpm').textContent = Math.round(drivetrain.rpm).toLocaleString();
@@ -1414,24 +1560,24 @@ export function updateHud(
 
   // 8-LED Shift Light Strip
   const leds = document.querySelectorAll<HTMLElement>('#shift-leds span');
-  const activeLeds = drivetrain.engineOn ? Math.round(Math.max(0, (rpmRatio - 0.35) / 0.6) * leds.length) : 0;
+  const activeLeds = drivetrain.engineOn ? Math.round(Math.max(0, (rpmRatio - 0.25) / 0.72) * leds.length) : 0;
   leds.forEach((led, idx) => {
     led.className = '';
     if (idx < activeLeds) {
-      if (idx >= 6) led.classList.add('on-red');
-      else if (idx >= 4) led.classList.add('on-amber');
+      if (idx >= 8) led.classList.add('on-red');
+      else if (idx >= 5) led.classList.add('on-amber');
       else led.classList.add('on-green');
     }
   });
 
-  // Vertical Pedal Telemetry Bars
+  // Horizontal Pedal Telemetry Bars (Gappin telemetry pill)
   const clutchPct = Math.round(input.clutchPedal * 100);
   const clutchBar = document.getElementById('clutch-bar');
   const brakeBar = document.getElementById('brake-bar');
   const throttleBar = document.getElementById('throttle-bar');
-  if (clutchBar) clutchBar.style.height = `${clutchPct}%`;
-  if (brakeBar) brakeBar.style.height = `${input.brake || input.handbrake ? 100 : 0}%`;
-  if (throttleBar) throttleBar.style.height = `${input.throttle ? 100 : 0}%`;
+  if (clutchBar) clutchBar.style.width = `${clutchPct}%`;
+  if (brakeBar) brakeBar.style.width = `${input.brake || input.handbrake ? 100 : 0}%`;
+  if (throttleBar) throttleBar.style.width = `${input.throttle ? 100 : 0}%`;
 
   // Turbo Boost Gauge
   const boostWrap = document.getElementById('boost-wrap');
@@ -1579,6 +1725,7 @@ export function setNukeFlash(opacity: number): void {
 export function showNukeRunOver(stats: NukeRunStats): void {
   inputEnabled = false;
   clearControlsHandler?.();
+  document.getElementById('cockpit-overlay')?.classList.remove('active');
   document.getElementById('touch-controls')?.classList.remove('active');
   document.getElementById('nuke-distance')!.textContent = `${Math.round(stats.distance).toLocaleString()} m`;
   document.getElementById('nuke-top-speed')!.textContent = `${Math.round(stats.topSpeedKmh)} km/h`;
@@ -1591,4 +1738,81 @@ export function hideNukeUi(): void {
   setNukeWarning(false);
   setNukeFlash(0);
   document.getElementById('nuke-overlay')?.classList.add('hidden');
+}
+
+let gapPopupTimer: number | undefined;
+let lastReceiptShareText = '';
+
+export function showGapPopup(event: GapEvent): void {
+  const popup = document.getElementById('gap-popup');
+  const label = document.getElementById('gap-label');
+  const pts = document.getElementById('gap-points');
+  if (!popup || !label || !pts) return;
+  label.textContent = event.combo > 1 ? `${event.label} ×${event.combo}` : event.label;
+  pts.textContent = `+${event.points.toLocaleString()}`;
+  popup.className = 'gap-popup visible';
+  if (event.threaded) popup.classList.add('threaded');
+  else if (event.rating === 'razor') popup.classList.add('razor');
+  if (gapPopupTimer !== undefined) window.clearTimeout(gapPopupTimer);
+  gapPopupTimer = window.setTimeout(() => {
+    popup.classList.remove('visible');
+    gapPopupTimer = undefined;
+  }, 1150);
+}
+
+export function setRunHintVisible(visible: boolean): void {
+  document.getElementById('run-hint')?.classList.toggle('visible', visible);
+}
+
+export function updateGappingHud(scorer: GappingScorer): void {
+  const timerCard = document.getElementById('mode-timer-card');
+  const modeLabel = document.getElementById('mode-label');
+  const modeTimer = document.getElementById('mode-timer');
+  if (timerCard && modeLabel && modeTimer) {
+    if (scorer.mode === 'ranked') {
+      modeLabel.textContent = 'RANKED';
+      modeTimer.textContent = formatTimer(scorer.timeRemainingS);
+      timerCard.classList.toggle('urgent', scorer.timeRemainingS <= 30 && scorer.timeRemainingS > 0);
+      timerCard.classList.remove('endless');
+    } else {
+      modeLabel.textContent = 'ENDLESS';
+      modeTimer.textContent = formatTimer(scorer.elapsedS);
+      timerCard.classList.remove('urgent');
+      timerCard.classList.add('endless');
+    }
+  }
+  const closeEl = document.getElementById('close-calls');
+  if (closeEl) closeEl.textContent = scorer.closeCalls.toString();
+  const scoreEl = document.getElementById('score-value');
+  if (scoreEl) scoreEl.textContent = Math.round(scorer.score).toLocaleString();
+  const comboBadge = document.getElementById('combo-badge');
+  if (comboBadge) {
+    comboBadge.textContent = `×${scorer.combo}`;
+    comboBadge.classList.toggle('hidden', scorer.combo <= 1);
+  }
+  const comboFill = document.getElementById('combo-fill');
+  if (comboFill) comboFill.style.width = `${Math.round(scorer.comboFraction * 100)}%`;
+}
+
+export function showReceipt(receipt: RunReceipt, vehicleName: string, seed: string): void {
+  inputEnabled = false;
+  clearControlsHandler?.();
+  document.getElementById('cockpit-overlay')?.classList.remove('active');
+  document.getElementById('touch-controls')?.classList.remove('active');
+  lastReceiptShareText = buildReceiptShareText(receipt, vehicleName, seed);
+  const modeLabel = receipt.mode === 'ranked' ? 'Ranked 3:00' : 'Endless';
+  document.getElementById('receipt-meta')!.textContent = `${modeLabel} · ${receipt.trafficTier.toUpperCase()} · ${vehicleName}`;
+  document.getElementById('receipt-score')!.textContent = receipt.score.toLocaleString();
+  document.getElementById('receipt-distance')!.textContent = `${(receipt.distanceM / 1000).toFixed(2)} km`;
+  document.getElementById('receipt-close-calls')!.textContent = receipt.closeCalls.toString();
+  document.getElementById('receipt-closest-gap')!.textContent =
+    receipt.closestGapM === null ? '—' : `${receipt.closestGapM.toFixed(2)} m`;
+  document.getElementById('receipt-best-combo')!.textContent = `×${receipt.bestCombo}`;
+  document.getElementById('receipt-top-speed')!.textContent = `${Math.round(receipt.topSpeedKmh)} km/h`;
+  document.getElementById('receipt-hits')!.textContent = `${receipt.hits} · ${receipt.condition}`;
+  document.getElementById('receipt-overlay')?.classList.remove('hidden');
+}
+
+export function hideReceipt(): void {
+  document.getElementById('receipt-overlay')?.classList.add('hidden');
 }

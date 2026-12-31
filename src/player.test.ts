@@ -145,7 +145,7 @@ describe('PlayerCar', () => {
     }
 
     expect(player.offRoad).toBe(false);
-    expect(player.lateral).toBeCloseTo(1.8);
+    expect(player.lateral).toBeCloseTo(2.5);
     expect(player.drivetrain.speed).toBe(0);
     expect(player.drivetrain.events).toContain('RESPAWNED TO ROAD');
   });

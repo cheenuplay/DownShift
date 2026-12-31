@@ -177,7 +177,7 @@ const MOTION_BLUR_SHADER = {
 };
 
 function createWetPlanarReflector(scene: THREE.Scene): Reflector {
-  const geo = new THREE.PlaneGeometry(14.2, 160);
+  const geo = new THREE.PlaneGeometry(30.0, 160);
   const customShader = {
     name: 'WetRoadReflectorShader',
     uniforms: {

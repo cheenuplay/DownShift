@@ -1142,11 +1142,24 @@ export function setReverseLights(root: THREE.Object3D, reversing: boolean): void
 }
 
 export function setModelPaint(root: THREE.Object3D, color: number): void {
-  const body = root.getObjectByName('body');
-  if (!(body instanceof THREE.Mesh)) return;
-  const materials = Array.isArray(body.material) ? body.material : [body.material];
-  for (const material of materials) {
-    if (material instanceof THREE.MeshStandardMaterial) material.color.setHex(color);
+  let found = false;
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const n = obj.name.toLowerCase();
+    if (n !== 'body' && !n.includes('paint') && n !== 'main') return;
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const material of materials) {
+      if (material instanceof THREE.MeshStandardMaterial) {
+        material.color.setHex(color);
+        found = true;
+      }
+    }
+  });
+  if (!found) {
+    const body = root.getObjectByName('body');
+    if (body instanceof THREE.Mesh && body.material instanceof THREE.MeshStandardMaterial) {
+      body.material.color.setHex(color);
+    }
   }
 }
 

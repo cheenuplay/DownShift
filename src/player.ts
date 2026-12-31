@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { type DriveInput, Drivetrain } from './drivetrain';
 import { MAX_ROAD_CURVATURE } from './road';
-import { LoopTrack, ROAD_HALF_WIDTH, SAME_DIRECTION_LANE_OFFSETS } from './track';
+import { LoopTrack, MEDIAN_HALF_WIDTH, ROAD_HALF_WIDTH, SAME_DIRECTION_LANE_OFFSETS } from './track';
 import { createPlayerModel, VEHICLE_RIDE_HEIGHT } from './vehicles';
 import {
   setBrakeLights,
@@ -139,6 +139,7 @@ export class PlayerCar {
   steeringCapEnabled = true;
   steeringCapPercent = 90;
   private smoothedSteer = 0;
+  private lastSteerAngle = 0;
   private offRoadTime = 0;
   private vehicleSpec: CarSpec | null = null;
   private vehicleVersion = 0;
@@ -166,6 +167,7 @@ export class PlayerCar {
 
   get length(): number { return this.vehicleSpec?.lengthM ?? PLAYER_LENGTH; }
   get width(): number { return this.vehicleSpec?.widthM ?? PLAYER_WIDTH; }
+  get currentSteerAngle(): number { return this.lastSteerAngle; }
 
   setWeatherGrip(multiplier: number): void {
     this.weatherGripMultiplier = Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
@@ -192,6 +194,32 @@ export class PlayerCar {
       void loadOptionalCarModel(spec).then((customModel) => {
         if (!customModel) return;
         if (version !== this.vehicleVersion || this.vehicleSpec?.id !== spec.id) {
+          this.disposeMesh(customModel);
+          return;
+        }
+        this.disposeMesh(this.mesh);
+        this.mesh = customModel;
+        setModelPaint(this.mesh, this.paintColor);
+        this.scene.add(this.mesh);
+        this.smokeMeshes.length = 0;
+        this.smokeLives.fill(0);
+        this.smokeMaxLives.fill(0);
+        this.smokeCursor = 0;
+        this.createSmokePool();
+        this.refreshFlamePool();
+        this.place();
+      });
+    } else {
+      // Load real downloaded GLB for custom builds too!
+      const customProxy = {
+        id: 'custom',
+        widthM: PLAYER_WIDTH,
+        lengthM: PLAYER_LENGTH,
+        color,
+      } as CarSpec;
+      void loadOptionalCarModel(customProxy).then((customModel) => {
+        if (!customModel) return;
+        if (version !== this.vehicleVersion || this.vehicleSpec !== null) {
           this.disposeMesh(customModel);
           return;
         }
@@ -277,6 +305,7 @@ export class PlayerCar {
       this.smoothedSteer * physicalSteerLimit,
       steerAngleLimit,
     );
+    this.lastSteerAngle = steerAngle;
     const requestedYawRate = (speed / WHEELBASE) * Math.tan(steerAngle);
     const lateralAcceleration = Math.abs(requestedYawRate * speed);
     this.drivetrain.lateralAcceleration = lateralAcceleration;
@@ -297,9 +326,21 @@ export class PlayerCar {
     this.heading = nextPose.heading;
     this.skidding = gripScale < 0.98;
 
+    const prevLateral = this.lateral;
     const nearest = this.track.nearestPoint(this.x, this.z, this.progress, 100);
     this.progress = nearest.distance;
     this.lateral = nearest.lateral;
+    // Solid concrete Jersey median barrier collision: keep car cleanly on its carriageway!
+    const barrierClearance = MEDIAN_HALF_WIDTH + this.width / 2;
+    if (prevLateral >= MEDIAN_HALF_WIDTH && this.lateral < barrierClearance) {
+      const pushed = this.track.sample(this.progress, barrierClearance);
+      this.x = pushed.position.x;
+      this.z = pushed.position.z;
+      this.lateral = barrierClearance;
+      this.heading = Math.atan2(-pushed.tangent.x, -pushed.tangent.z);
+      this.drivetrain.speed *= 0.92;
+      this.drivetrain.events.push('Barrier scrape!');
+    }
     this.offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - this.width / 2;
     this.offRoadTime = this.offRoad ? this.offRoadTime + dt : 0;
     this.distance += Math.abs(speed) * dt;
@@ -361,9 +402,21 @@ export class PlayerCar {
   }
 
   private projectToRoad(): void {
+    const prevLateral = this.lateral;
     const nearest = this.track.nearestPoint(this.x, this.z, this.progress, 100);
     this.progress = nearest.distance;
     this.lateral = nearest.lateral;
+    // Solid concrete Jersey median barrier collision: keep car cleanly on its carriageway!
+    const barrierClearance = MEDIAN_HALF_WIDTH + this.width / 2;
+    if (prevLateral >= MEDIAN_HALF_WIDTH && this.lateral < barrierClearance) {
+      const pushed = this.track.sample(this.progress, barrierClearance);
+      this.x = pushed.position.x;
+      this.z = pushed.position.z;
+      this.lateral = barrierClearance;
+      this.heading = Math.atan2(-pushed.tangent.x, -pushed.tangent.z);
+      this.drivetrain.speed *= 0.92;
+      this.drivetrain.events.push('Barrier scrape!');
+    }
     this.offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - this.width / 2;
   }
 

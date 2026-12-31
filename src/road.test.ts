@@ -58,9 +58,9 @@ describe('ProceduralRoad', () => {
     expect(finite).toBe(true);
   });
 
-  it('uses mirrored four-lane offsets', () => {
-    expect(LANE_OFFSETS).toEqual([-1.8, -5.4, 1.8, 5.4]);
-    expect(ONCOMING_LANE_OFFSETS).toEqual([-1.8, -5.4]);
-    expect(SAME_DIRECTION_LANE_OFFSETS).toEqual([1.8, 5.4]);
+  it('uses mirrored eight-lane expressway offsets (4 lanes each side)', () => {
+    expect(LANE_OFFSETS).toEqual([-2.5, -6.1, -9.7, -13.3, 2.5, 6.1, 9.7, 13.3]);
+    expect(ONCOMING_LANE_OFFSETS).toEqual([-2.5, -6.1, -9.7, -13.3]);
+    expect(SAME_DIRECTION_LANE_OFFSETS).toEqual([2.5, 6.1, 9.7, 13.3]);
   });
 });

@@ -3,22 +3,63 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#0a100e" />
+    <meta name="theme-color" content="#0d0d0c" />
     <title>GEAR Up: DownShift</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="game"></div>
 
-    <!-- ============ SETUP GARAGE (LIVE 3D SHOWCASE BEHIND) ============ -->
+    <!-- ============ GAPPIN-STYLE TITLE SCREEN & GARAGE DRAWER ============ -->
     <main id="setup" class="overlay setup-overlay">
-      <div class="setup-stage">
-        <section class="panel setup-panel">
-          <header class="garage-header">
-            <p class="eyebrow">MANUAL DRIVING SIMULATOR · v2.0</p>
-            <h1>GEAR <span>UP</span><br />DownShift</h1>
-            <p class="intro">Find the bite point. Match your revs. Own the apex.</p>
-          </header>
+      <div class="gappin-shell">
+        <!-- TOP BAR -->
+        <header class="gappin-topbar">
+          <div class="gappin-brand">
+            <div class="brand-mark" aria-hidden="true">
+              <span></span><span></span>
+            </div>
+            <div>
+              <h1>DOWNSHIFT</h1>
+              <div class="brand-bar"></div>
+              <p class="brand-sub">Manual highway weaving · 8 lanes</p>
+            </div>
+          </div>
+          <div class="topbar-right">
+            <div class="car-pill">
+              <strong id="topbar-car-name">Custom build</strong>
+              <span id="topbar-car-meta">Manual · Clutch</span>
+            </div>
+            <button id="open-feedback-setup" type="button" class="ghost-pill">Report</button>
+          </div>
+        </header>
+
+        <!-- LEFT STACKED MENU (EXACT GAPPIN RHYTHM) -->
+        <div class="gappin-left-stack">
+          <button id="start" type="button" class="cta-drive">
+            <span class="cta-left">
+              <strong>Drive</strong>
+              <small id="start-mode-sub">Ranked 3:00</small>
+            </span>
+            <span class="cta-arrow">→</span>
+          </button>
+
+          <button type="button" class="stack-btn active" data-game-mode="ranked" aria-pressed="true">
+            <strong>Ranked 3:00</strong>
+            <small>Beat the clock · Score &amp; combos</small>
+          </button>
+          <button type="button" class="stack-btn" data-game-mode="endless" aria-pressed="false">
+            <strong>Endless</strong>
+            <small>New highway traffic every run</small>
+          </button>
+          <button id="open-garage" type="button" class="stack-btn">
+            <strong>Garage</strong>
+            <small id="garage-btn-sub">Cars, paint &amp; tuning</small>
+          </button>
+          <button id="open-settings-setup" type="button" class="stack-btn">
+            <strong>Settings</strong>
+            <small>Controls, camera &amp; audio</small>
+          </button>
 
           <label class="clutch-assist-card" for="assist">
             <input id="assist" type="checkbox" checked />
@@ -27,16 +68,72 @@
               <small>Prevents stalling, auto-feathers launch bite in 1st/2nd/R, and clutches during shifts. Turn OFF for full manual pedal control.</small>
             </span>
           </label>
+        </div>
+
+        <!-- BOTTOM-LEFT ROAD SELECTOR (TRAFFIC / TIME / MAPS) -->
+        <div class="gappin-road-bar">
+          <div class="road-controls-row">
+            <div class="road-group">
+              <span class="road-label">TRAFFIC</span>
+              <div class="road-pills">
+                <button type="button" class="road-pill" data-traffic-tier="light" aria-pressed="false">Light <small>×0.8</small></button>
+                <button type="button" class="road-pill active" data-traffic-tier="normal" aria-pressed="true">Normal</button>
+                <button type="button" class="road-pill" data-traffic-tier="rush" aria-pressed="false">Rush <small>×1.25</small></button>
+              </div>
+            </div>
+            <div class="road-group">
+              <span class="road-label">TIME</span>
+              <div class="road-pills">
+                <button type="button" class="road-pill active" data-quick-time="day" aria-pressed="true">Day</button>
+                <button type="button" class="road-pill" data-quick-time="sunset" aria-pressed="false">Sunset</button>
+                <button type="button" class="road-pill" data-quick-time="night" aria-pressed="false">Night</button>
+              </div>
+            </div>
+          </div>
+          <div class="quick-maps-row">
+            <button type="button" class="map-thumb" data-quick-map="Mountain Pass">
+              <span class="thumb-swatch thumb-forest"></span>
+              <strong>Mountain Pass</strong>
+            </button>
+            <button type="button" class="map-thumb" data-quick-map="Desert Highway">
+              <span class="thumb-swatch thumb-desert"></span>
+              <strong>Desert Hwy</strong>
+            </button>
+            <button type="button" class="map-thumb" data-quick-map="Snow Valley">
+              <span class="thumb-swatch thumb-snow"></span>
+              <strong>Snow Valley</strong>
+            </button>
+            <button type="button" class="map-thumb" data-quick-map="Night Run">
+              <span class="thumb-swatch thumb-night"></span>
+              <strong>Night Run</strong>
+            </button>
+          </div>
+        </div>
+
+        <!-- BOTTOM-RIGHT CONTROLS HINT -->
+        <p class="gappin-key-line">W/S Gas·Brake · A/D Steer · Space Clutch · Q/E Shift · C Cam · B Look back</p>
+      </div>
+
+      <!-- SLIDE-OVER GARAGE DRAWER (HIDDEN UNTIL "GARAGE" CLICKED!) -->
+      <div id="garage-backdrop" class="drawer-backdrop hidden">
+        <section class="panel garage-drawer" role="dialog" aria-modal="true" aria-label="Garage">
+          <div class="drawer-head">
+            <div>
+              <p class="eyebrow">GARAGE</p>
+              <h2>Cars &amp; Setup</h2>
+            </div>
+            <button id="close-garage" type="button" class="secondary">Done</button>
+          </div>
 
           <nav class="setup-tabs" role="tablist" aria-label="Setup sections">
-            <button type="button" class="setup-tab active" data-setup-tab="garage" role="tab" aria-selected="true">Garage</button>
-            <button type="button" class="setup-tab" data-setup-tab="tuning" role="tab" aria-selected="false">Tuning</button>
+            <button type="button" class="setup-tab active" data-setup-tab="garage" role="tab" aria-selected="true">Cars</button>
+            <button type="button" class="setup-tab" data-setup-tab="tuning" role="tab" aria-selected="false">Tune</button>
             <button type="button" class="setup-tab" data-setup-tab="world" role="tab" aria-selected="false">World</button>
             <button type="button" class="setup-tab" data-setup-tab="traffic" role="tab" aria-selected="false">Traffic</button>
           </nav>
 
           <div class="setup-scroll">
-            <!-- TAB 1: GARAGE -->
+            <!-- TAB 1: CARS -->
             <div class="tab-pane active" data-tab-pane="garage">
               <label class="vehicle-select-row">
                 <span class="field-label">Select Vehicle</span>
@@ -46,7 +143,7 @@
               </label>
 
               <div class="paint-controls">
-                <span class="field-label">Paint Finish</span>
+                <span class="field-label">Paint</span>
                 <div id="paint-swatches" class="paint-swatches" aria-label="Paint swatches"></div>
                 <label class="custom-paint-label" title="Custom color">
                   <input id="custom-paint" type="color" value="#e4a544" />
@@ -58,7 +155,7 @@
                 <p id="preset-specs"></p>
                 <p id="preset-benchmarks" class="bench-line"></p>
                 <details>
-                  <summary>Data sources and estimates</summary>
+                  <summary>Data sources &amp; model notes</summary>
                   <ul id="preset-sources"></ul>
                 </details>
                 <button id="copy-preset" class="secondary" type="button">Copy specs to custom build</button>
@@ -73,16 +170,29 @@
               </div>
 
               <div id="gear-speed-table" class="gear-speed-table"></div>
+
+              <div class="telemetry-card inline-spec">
+                <h3>Performance</h3>
+                <div class="summary-grid">
+                  <span>0-60 mph <b id="summary-0060">--</b></span>
+                  <span>0-100 <b id="summary-0100">--</b></span>
+                  <span>Top speed <b id="summary-top">--</b></span>
+                  <span>1st max <b id="summary-first">--</b></span>
+                  <span>Power/Wt <b id="summary-pw">--</b></span>
+                  <span>100-0 <b id="summary-braking">--</b></span>
+                  <span>Max Lat <b id="summary-lateral">--</b></span>
+                </div>
+              </div>
             </div>
 
-            <!-- TAB 2: TUNING -->
+            <!-- TAB 2: TUNE -->
             <div class="tab-pane" data-tab-pane="tuning">
               <div class="settings-grid">
-                <label id="custom-engine-setting" class="select-setting">Engine aspiration <select id="engine-type"><option value="na">Naturally aspirated</option><option value="turbo">Turbocharged</option></select></label>
+                <label id="custom-engine-setting" class="select-setting">Aspiration <select id="engine-type"><option value="na">Naturally aspirated</option><option value="turbo">Turbocharged</option></select></label>
                 <label>Clutch release <output id="clutch-release-value">0.30 s</output><input id="clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
                 <label>Exhaust effects <output id="setup-exhaust-intensity-value">100%</output><input id="setup-exhaust-intensity" type="range" min="0" max="1.6" step="0.1" value="1" /></label>
               </div>
-              <p class="setup-help">Tip: Hold <kbd>Space</kbd> while pressing <kbd>Q</kbd>/<kbd>E</kbd> to shift cleanly, then blend off the clutch as you roll onto throttle.</p>
+              <p class="setup-help">Hold <kbd>Space</kbd> while pressing <kbd>Q</kbd>/<kbd>E</kbd> to shift cleanly, then ease off the clutch into the throttle.</p>
             </div>
 
             <!-- TAB 3: WORLD -->
@@ -98,7 +208,6 @@
                 </div>
                 <div id="map-presets" class="map-presets-grid"></div>
               </div>
-
               <div class="settings-grid" style="margin-top:12px;">
                 <label class="select-setting">Biome <select id="map-biome"></select></label>
                 <label class="select-setting">Time of day <select id="map-time-of-day"></select></label>
@@ -111,8 +220,10 @@
               </div>
               <label class="check-row compact-check"><input id="map-time-passes" type="checkbox" /> Time passes during the drive</label>
               <label class="check-row compact-check"><input id="map-weather-grip" type="checkbox" /> Weather affects tire grip</label>
-
-              <label class="seed-row" style="margin-top:10px;">
+              <div class="inline-preview">
+                <canvas id="map-preview" width="320" height="160" aria-label="Route preview"></canvas>
+              </div>
+              <label class="seed-row" style="margin-top:8px;">
                 Road seed <span>Leave empty for random</span>
                 <input id="road-seed" type="text" autocomplete="off" placeholder="Random on start" />
               </label>
@@ -131,122 +242,200 @@
             <!-- TAB 4: TRAFFIC -->
             <div class="tab-pane" data-tab-pane="traffic">
               <div class="settings-grid">
-                <label>Same-direction traffic <output id="density-value">4</output><input id="density" type="range" min="0" max="10" value="4" /></label>
+                <label>Same-direction traffic <output id="density-value">5</output><input id="density" type="range" min="0" max="10" value="5" /></label>
                 <label>Oncoming traffic <output id="oncoming-density-value">3</output><input id="oncoming-density" type="range" min="0" max="10" value="3" /></label>
               </div>
-              <p class="setup-help">Right-hand traffic: <b>Right 2 lanes ↑</b> go forward (inner lane faster, outer lane for trucks). <b>Left 2 lanes ↓</b> are oncoming. Shift down below Neutral (<kbd>Q</kbd>) when stopped to engage <b>Reverse (R)</b>.</p>
+              <p class="setup-help">8-lane expressway: <b>Right 4 lanes ↑</b> go forward, <b>Left 4 lanes ↓</b> are oncoming across the concrete median barrier. Shift below Neutral (<kbd>Q</kbd>) when stopped for <b>Reverse (R)</b>.</p>
             </div>
-          </div>
-
-          <div class="panel-actions sticky-start">
-            <button id="start" class="primary">Start in neutral</button>
-          </div>
-          <div class="footer-row">
-            <p class="setup-help footer-hint">W/↑ Gas · S/↓ Brake · A/D Steer · Space Clutch · Q/E Shift · I Engine</p>
-            <button id="open-feedback-setup" type="button" class="link-btn">Report / Feedback</button>
           </div>
         </section>
-
-        <!-- FLOATING RIGHT TELEMETRY CARD (SHOWS OPEN 3D CAR IN CENTER!) -->
-        <aside class="showcase-telemetry">
-          <div class="telemetry-card">
-            <h3>Route Preview <span>First 2 km</span></h3>
-            <canvas id="map-preview" width="300" height="175" aria-label="Route preview"></canvas>
-          </div>
-          <section id="car-summary" class="telemetry-card car-summary" aria-live="polite">
-            <h3>Performance Spec</h3>
-            <div class="summary-grid">
-              <span>0-60 mph <b id="summary-0060">--</b></span>
-              <span>0-100 <b id="summary-0100">--</b></span>
-              <span>Top speed <b id="summary-top">--</b></span>
-              <span>1st max <b id="summary-first">--</b></span>
-              <span>Power/Wt <b id="summary-pw">--</b></span>
-              <span>100-0 <b id="summary-braking">--</b></span>
-              <span>Max Lat <b id="summary-lateral">--</b></span>
-            </div>
-          </section>
-        </aside>
       </div>
     </main>
 
-    <!-- ============ IN-GAME MOTORSPORT HUD ============ -->
+    <!-- ============ HIGH-DPI FIRST-PERSON COCKPIT OVERLAY ============ -->
+    <div id="cockpit-overlay" class="cockpit-overlay" aria-hidden="true">
+      <div class="cockpit-sunstrip"></div>
+      <div class="cockpit-pillar left"></div>
+      <div class="cockpit-pillar right"></div>
+
+      <!-- Rearview mirror + swaying pine air freshener -->
+      <div class="cockpit-mirror-wrap">
+        <div class="cockpit-mirror-stem"></div>
+        <div class="cockpit-mirror"></div>
+        <div id="cockpit-freshener" class="cockpit-freshener">
+          <div class="freshener-string"></div>
+          <svg viewBox="0 0 36 48" width="26" height="35" aria-hidden="true">
+            <polygon points="18,2 30,20 23,20 34,36 2,36 13,20 6,20" fill="#4aa856" stroke="#2c6f35" stroke-width="1.5"/>
+            <rect x="15" y="36" width="6" height="9" fill="#d8cfbf"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Curved dashboard + twin analog dials + rotating leather wheel -->
+      <div id="cockpit-dash" class="cockpit-dash">
+        <svg viewBox="0 0 1200 290" class="cockpit-dash-svg" preserveAspectRatio="xMidYMax slice">
+          <defs>
+            <linearGradient id="dashGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#222324"/>
+              <stop offset="28%" stop-color="#141415"/>
+              <stop offset="100%" stop-color="#090909"/>
+            </linearGradient>
+            <linearGradient id="hoodHighlight" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(255,255,255,0.12)"/>
+              <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+            </linearGradient>
+          </defs>
+          <!-- Sweeping dash cowl -->
+          <path d="M-40,290 L-40,145 Q280,90 600,90 Q920,90 1240,145 L1240,290 Z" fill="url(#dashGrad)"/>
+          <path d="M-40,148 Q280,93 600,93 Q920,93 1240,148" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="2"/>
+          <!-- Gauge cluster binnacle arch -->
+          <path d="M400,290 L416,132 Q600,72 784,132 L800,290 Z" fill="#0d0e0f" stroke="#2c2e30" stroke-width="3"/>
+          <path d="M430,136 Q600,82 770,136" fill="none" stroke="url(#hoodHighlight)" stroke-width="6"/>
+        </svg>
+
+        <!-- Twin Analog Dials visible behind wheel -->
+        <div class="cockpit-gauges">
+          <div class="analog-dial">
+            <svg viewBox="0 0 120 120">
+              <circle cx="60" cy="60" r="54" fill="#0a0b0c" stroke="#35383c" stroke-width="3"/>
+              <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2" stroke-dasharray="4 9"/>
+              <path d="M 94 28 A 46 46 0 0 1 102 82" fill="none" stroke="#e8493a" stroke-width="4" stroke-linecap="round"/>
+              <g id="cockpit-rpm-needle" style="transform-origin:60px 60px; transform:rotate(-125deg);">
+                <line x1="60" y1="66" x2="60" y2="18" stroke="#ff7a2b" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <circle cx="60" cy="60" r="6" fill="#2a2d30" stroke="#585d63" stroke-width="2"/>
+              <text x="60" y="92" text-anchor="middle" fill="#8b9094" font-size="10" font-family="Consolas,monospace">RPM</text>
+            </svg>
+          </div>
+          <div class="analog-dial">
+            <svg viewBox="0 0 120 120">
+              <circle cx="60" cy="60" r="54" fill="#0a0b0c" stroke="#35383c" stroke-width="3"/>
+              <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2" stroke-dasharray="4 9"/>
+              <g id="cockpit-spd-needle" style="transform-origin:60px 60px; transform:rotate(-125deg);">
+                <line x1="60" y1="66" x2="60" y2="18" stroke="#f5efe2" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <circle cx="60" cy="60" r="6" fill="#2a2d30" stroke="#585d63" stroke-width="2"/>
+              <text x="60" y="92" text-anchor="middle" fill="#8b9094" font-size="10" font-family="Consolas,monospace">KM/H</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Rotating Leather Steering Wheel + Shaded Driver Hands -->
+        <div id="cockpit-wheel" class="cockpit-wheel">
+          <svg viewBox="0 0 360 360" aria-hidden="true">
+            <defs>
+              <radialGradient id="hubGrad" cx="50%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="#2c2f33"/>
+                <stop offset="100%" stop-color="#0f1011"/>
+              </radialGradient>
+            </defs>
+            <!-- Brushed aluminum spokes -->
+            <path d="M52,175 L155,192 L155,214 L56,204 Z" fill="#4f545a" stroke="#1e2022" stroke-width="2"/>
+            <path d="M308,175 L205,192 L205,214 L304,204 Z" fill="#4f545a" stroke="#1e2022" stroke-width="2"/>
+            <path d="M164,218 L196,218 L192,318 L168,318 Z" fill="#3a3e42" stroke="#1e2022" stroke-width="2"/>
+            <!-- Outer leather rim -->
+            <circle cx="180" cy="180" r="144" fill="none" stroke="#101112" stroke-width="30"/>
+            <circle cx="180" cy="180" r="144" fill="none" stroke="#252729" stroke-width="22"/>
+            <circle cx="180" cy="180" r="154" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="2"/>
+            <!-- 12 o'clock burnt-orange centering stripe -->
+            <rect x="172" y="21" width="16" height="29" rx="3" fill="#e87a3d"/>
+            <!-- Center airbag hub -->
+            <circle cx="180" cy="196" r="46" fill="url(#hubGrad)" stroke="#383b40" stroke-width="3"/>
+            <circle cx="180" cy="196" r="12" fill="none" stroke="#e87a3d" stroke-width="2.5"/>
+            <!-- Driver hands gripping 9 and 3 -->
+            <g>
+              <path d="M8,195 C8,150 48,148 54,185 C58,215 44,238 22,235 Z" fill="#c29572" stroke="#7d593e" stroke-width="2"/>
+              <path d="M-12,240 L42,216 L60,262 L6,340 Z" fill="#3a4536" stroke="#222a1f" stroke-width="2"/>
+            </g>
+            <g>
+              <path d="M352,195 C352,150 312,148 306,185 C302,215 316,238 338,235 Z" fill="#c29572" stroke="#7d593e" stroke-width="2"/>
+              <path d="M372,240 L318,216 L300,262 L354,340 Z" fill="#3a4536" stroke="#222a1f" stroke-width="2"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ GAPPIN-STYLE MINIMAL IN-GAME HUD ============ -->
     <aside id="hud" aria-live="polite">
-      <!-- Top Left: Run stats + Engine button -->
+      <!-- Top Left: Timer / Distance card + compact pills -->
       <div class="hud-corner hud-tl">
-        <div class="hud-pill-row">
-          <button id="engine-toggle" data-action="engine" class="menu-button engine-toggle" aria-label="Toggle engine" aria-pressed="false">ENGINE OFF</button>
-          <span id="vehicle-name" class="vehicle-name">Custom build</span>
+        <div id="mode-timer-card" class="mode-timer-card">
+          <span id="mode-label" class="mode-label">RANKED</span>
+          <b id="mode-timer" class="mode-timer">03:00</b>
+        </div>
+        <div class="hud-mini-row">
+          <button id="engine-toggle" data-action="engine" class="mini-pill engine-toggle" aria-label="Toggle engine" aria-pressed="false">ENGINE</button>
+          <span id="vehicle-name" class="mini-pill muted">Custom build</span>
           <span id="surface-badge" class="surface-badge">DRY</span>
         </div>
         <div class="hud-stats">
-          <span>DIST <b id="distance">0.0</b><small>m</small></span>
-          <span>TOP <b id="top-speed">0</b><small>km/h</small></span>
+          <span><b id="distance">0.0</b> m</span>
+          <span>CLOSE <b id="close-calls">0</b></span>
+          <span>TOP <b id="top-speed">0</b></span>
           <span>PASS <b id="passed">0</b></span>
-          <span>STREAK <b id="streak">0</b></span>
-          <span>CRASH <b id="crashes">0</b></span>
+          <span>HITS <b id="crashes">0</b></span>
         </div>
       </div>
 
-      <!-- Top Right: Live Minimap + Pause / Menu -->
+      <!-- Top Right: Camera / Pause / Menu + compact minimap -->
       <div class="hud-corner hud-tr">
         <div class="hud-btn-row">
+          <button id="hud-camera" type="button" class="menu-button cam-button">CAM: CHASE</button>
           <button id="pause" class="menu-button pause-button">Pause</button>
           <button id="menu" class="menu-button">Menu</button>
         </div>
-        <canvas id="minimap" width="144" height="144" aria-label="Track minimap"></canvas>
+        <canvas id="minimap" width="128" height="128" aria-label="Track minimap"></canvas>
       </div>
 
-      <!-- Center Alerts -->
+      <!-- Top Center Alerts -->
+      <div id="run-hint" class="run-hint">Pass close. Don't touch. Shift cleanly.</div>
+      <div id="gap-popup" class="gap-popup" aria-live="polite">
+        <strong id="gap-label">CLOSE GAP</strong>
+        <span id="gap-points">+150</span>
+      </div>
       <div id="message" role="status"></div>
-      <div id="wrong-way" class="wrong-way">WRONG WAY LANE</div>
+      <div id="wrong-way" class="wrong-way">ONCOMING · ×1.6</div>
       <div id="nuke-warning" class="nuke-warning" role="alert">⚠ INCOMING OBJECT DETECTED</div>
 
-      <!-- Bottom Center: Digital Motorsport Dash Cluster -->
-      <div class="dash-cluster">
-        <!-- LED Shift Light Bar -->
-        <div id="shift-leds" class="shift-leds" aria-hidden="true">
-          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-        </div>
-
-        <div class="dash-main">
-          <!-- Pedal Telemetry Bars -->
-          <div class="pedal-telemetry" aria-hidden="true">
-            <div class="pedal-bar"><div class="pedal-fill clutch" id="clutch-bar"></div><span>CL</span></div>
-            <div class="pedal-bar"><div class="pedal-fill brake" id="brake-bar"></div><span>BR</span></div>
-            <div class="pedal-bar"><div class="pedal-fill throttle" id="throttle-bar"></div><span>TH</span></div>
+      <!-- Bottom Left: Iconic Gappin Telemetry Pill (Speed + Gear + 10-seg RPM + Pedals) -->
+      <div class="gappin-telemetry-pill">
+        <div class="telem-top">
+          <div class="telem-speed">
+            <span id="speed">0</span>
+            <small>km/h</small>
           </div>
-
-          <!-- Arc Tach + Center Gear & Speed -->
-          <div class="dash-dial">
-            <svg viewBox="0 0 220 118" class="tach-arc" aria-hidden="true">
-              <path d="M 18 106 A 92 92 0 0 1 202 106" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="10" stroke-linecap="round" />
-              <path d="M 176 38 A 92 92 0 0 1 202 106" fill="none" stroke="rgba(255,79,66,0.45)" stroke-width="10" stroke-linecap="round" />
-              <path id="tach-arc-fill" d="M 18 106 A 92 92 0 0 1 202 106" fill="none" stroke="#c8f052" stroke-width="10" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="250" />
-            </svg>
-            <div class="dial-center">
-              <strong id="gear" class="dial-gear">N</strong>
-              <div class="dial-speed"><span id="speed">0</span><small>km/h</small></div>
-              <div class="dial-rpm"><span id="rpm">900</span><small> rpm</small></div>
-            </div>
-          </div>
-
-          <!-- Right Indicators -->
-          <div class="dash-side">
-            <span id="shift-light" class="dash-chip shift-chip">SHIFT</span>
-            <span id="slip-indicator" class="dash-chip slip-chip">SLIP</span>
-            <span id="clutch-indicator" class="dash-chip clutch-chip">CLUTCH 0%</span>
-            <div id="boost-wrap" class="boost-wrap hidden">
-              <span class="boost-label">BOOST</span>
-              <div class="boost-track"><div id="boost-fill"></div></div>
-            </div>
-          </div>
+          <strong id="gear" class="dial-gear">N</strong>
         </div>
-
-        <!-- Legacy thin bars kept compact for smooth clutch/rpm visual feedback -->
-        <div class="tach">
-          <div class="tach-track"><div id="tach-fill"></div></div>
-          <div class="clutch-track"><div id="clutch-fill"></div></div>
+        <!-- 10-segment horizontal RPM bar (orange → red!) -->
+        <div id="shift-leds" class="gappin-rpm-segs" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
         </div>
+        <div class="telem-pedals">
+          <span class="tp"><small>CL</small><i><b id="clutch-bar" class="clutch"></b></i></span>
+          <span class="tp"><small>BR</small><i><b id="brake-bar" class="brake"></b></i></span>
+          <span class="tp"><small>TH</small><i><b id="throttle-bar" class="throttle"></b></i></span>
+        </div>
+        <div class="telem-foot">
+          <span id="rpm">900</span> rpm · <span id="clutch-indicator" class="clutch-chip">CLUTCH 0%</span>
+          <span id="shift-light" class="dash-chip shift-chip">SHIFT</span>
+          <span id="slip-indicator" class="dash-chip slip-chip">SLIP</span>
+          <span id="boost-wrap" class="boost-wrap hidden"><span id="boost-fill"></span></span>
+        </div>
+        <!-- Kept hidden for legacy DOM update compatibility -->
+        <div class="sr-only"><div id="tach-fill"></div><div id="clutch-fill"></div></div>
+      </div>
+
+      <!-- Bottom Right: Gappin Score & Combo Card -->
+      <div id="score-card" class="score-card" aria-live="polite">
+        <div class="score-top">
+          <span class="score-label">SCORE</span>
+          <span id="combo-badge" class="combo-badge hidden">×1</span>
+        </div>
+        <b id="score-value" class="score-value">0</b>
+        <div class="combo-track"><div id="combo-fill"></div></div>
+        <div class="score-sub">STREAK <span id="streak">0</span></div>
       </div>
 
       <div class="key-hints" aria-label="Driving controls">
@@ -257,8 +446,8 @@
         <span data-key-hint="steerRight"><kbd data-key-label="steerRight"></kbd> R</span>
         <span data-key-hint="shiftDown"><kbd data-key-label="shiftDown"></kbd> -</span>
         <span data-key-hint="shiftUp"><kbd data-key-label="shiftUp"></kbd> +</span>
-        <span data-key-hint="handbrake"><kbd data-key-label="handbrake"></kbd> HB</span>
         <span data-key-hint="camera"><kbd data-key-label="camera"></kbd> CAM</span>
+        <span><kbd>B</kbd> BACK</span>
       </div>
     </aside>
 
@@ -279,31 +468,32 @@
     <!-- ============ PAUSE & SETTINGS ============ -->
     <div id="pause-overlay" class="overlay hidden">
       <section id="pause-menu-panel" class="panel pause-panel">
-        <p class="eyebrow">DRIVE SESSION</p>
+        <p class="eyebrow">TRAFFIC WAITS. FOR ONCE.</p>
         <h2>Paused</h2>
         <div class="pause-actions">
           <button id="resume-game" class="primary">Resume</button>
           <button id="restart-game" class="secondary">Restart run</button>
+          <button id="end-run-receipt" class="secondary">End run &amp; receipt</button>
           <button id="open-settings" class="secondary">Settings</button>
           <button id="open-feedback-pause" class="secondary">Report / Feedback</button>
-          <button id="quit-to-setup" class="secondary">Return to garage</button>
+          <button id="quit-to-setup" class="secondary">Return to menu</button>
         </div>
         <p class="setup-help">Esc / P to resume or pause</p>
       </section>
       <section id="settings-panel" class="panel settings-panel hidden">
-        <p class="eyebrow">GAME SETTINGS</p>
+        <p class="eyebrow">SETTINGS</p>
         <h2>Settings</h2>
         <details class="menu-section" open>
-          <summary>Audio and display</summary>
+          <summary>Audio &amp; camera</summary>
           <div class="settings-grid audio-settings">
             <label>Master <output id="master-volume-value">80%</output><input id="master-volume" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
             <label>Engine <output id="engine-volume-value">75%</output><input id="engine-volume" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
             <label>Effects <output id="effects-volume-value">70%</output><input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
-            <label class="select-setting">Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option></select></label>
+            <label class="select-setting">Camera <select id="camera-mode"><option value="chase">Chase</option><option value="hood">Hood</option><option value="cabin">Cabin (Cockpit)</option></select></label>
           </div>
         </details>
         <details class="menu-section">
-          <summary>Engine and driving</summary>
+          <summary>Controls &amp; drivetrain</summary>
           <div class="settings-grid audio-settings">
             <label class="select-setting">Engine sound <select id="engine-sound"><option value="realistic">Realistic samples</option><option value="classic">Classic oscillator</option></select></label>
             <label>Clutch release <output id="pause-clutch-release-value">0.30 s</output><input id="pause-clutch-release" type="range" min="0.05" max="0.8" step="0.05" value="0.3" /></label>
@@ -311,7 +501,7 @@
             <label>Steering sensitivity <output id="steering-sensitivity-value">1.0x</output><input id="steering-sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
             <label>Steering cap <output id="steering-cap-value">90%</output><input id="steering-cap" type="range" min="35" max="90" step="1" value="90" /></label>
           </div>
-          <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" /> Strict road-curve steering limiter (beginner)</label>
+          <label class="check-row settings-check"><input id="steering-cap-enabled" type="checkbox" /> Strict road-curve steering limiter</label>
           <label class="check-row settings-check"><input id="invert-steering" type="checkbox" /> Invert steering</label>
           <label class="check-row settings-check"><input id="abs-enabled" type="checkbox" checked /> ABS</label>
           <label class="check-row settings-check"><input id="billboards-enabled" type="checkbox" checked /> Billboards</label>
@@ -345,7 +535,6 @@
             <label class="select-setting">Quality <select id="pause-map-quality"></select></label>
             <label class="check-row settings-check"><input id="pause-map-weather-grip" type="checkbox" /> Weather affects grip</label>
           </div>
-          <p class="setup-help" style="margin-top:6px;">Changes apply to the next drive.</p>
         </details>
         <div id="settings-actions" class="settings-actions">
           <button id="settings-back" class="secondary">Back</button>
@@ -353,7 +542,35 @@
       </section>
     </div>
 
-    <!-- ============ FEEDBACK / BUG REPORT MODAL ============ -->
+    <!-- ============ POST-RUN RECEIPT ============ -->
+    <div id="receipt-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
+      <section class="panel receipt-panel">
+        <p class="eyebrow receipt-eyebrow">DOWNSHIFT SERVICES · RECEIPT</p>
+        <h2 id="receipt-title">Run Complete</h2>
+        <p id="receipt-meta" class="receipt-meta">Ranked 3:00 · Normal traffic</p>
+        <div class="receipt-score-hero">
+          <span>FINAL SCORE</span>
+          <strong id="receipt-score">0</strong>
+        </div>
+        <div class="receipt-rows">
+          <div><span>Distance</span><b id="receipt-distance">0.00 km</b></div>
+          <div><span>Close calls</span><b id="receipt-close-calls">0</b></div>
+          <div><span>Closest gap</span><b id="receipt-closest-gap">—</b></div>
+          <div><span>Best combo</span><b id="receipt-best-combo">×1</b></div>
+          <div><span>Top speed</span><b id="receipt-top-speed">0 km/h</b></div>
+          <div><span>Hits &amp; condition</span><b id="receipt-hits">0 · Pristine</b></div>
+        </div>
+        <div class="receipt-actions">
+          <button id="receipt-retry" type="button" class="primary">Ride again</button>
+          <div class="receipt-sub-actions">
+            <button id="receipt-garage" type="button" class="secondary">Garage</button>
+            <button id="receipt-share" type="button" class="secondary">Copy stats</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ FEEDBACK MODAL ============ -->
     <div id="feedback-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
       <section class="panel feedback-panel">
         <p class="eyebrow">SEND TO DEVELOPER</p>
@@ -368,7 +585,7 @@
           <textarea id="feedback-message" rows="4" maxlength="1000" placeholder="Describe the issue, car, or idea..." required></textarea>
           <div class="feedback-meta">
             <span id="feedback-char-count">0 / 1000</span>
-            <span>IPv4 &amp; current car/map are attached automatically</span>
+            <span>IPv4 &amp; current car/map attached automatically</span>
           </div>
           <p id="feedback-status" class="feedback-status" aria-live="polite"></p>
           <div class="feedback-actions">
@@ -379,7 +596,7 @@
       </section>
     </div>
 
-    <!-- ============ NUKE EASTER EGG FLASH & RUN OVER ============ -->
+    <!-- ============ NUKE EASTER EGG ============ -->
     <div id="nuke-flash" class="nuke-flash" aria-hidden="true"></div>
     <div id="nuke-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="nuke-title">
       <section class="panel nuke-panel">

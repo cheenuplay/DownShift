@@ -13,17 +13,26 @@ import { type TrafficCar, TrafficManager } from './traffic';
 import {
   getControls,
   hideNukeUi,
+  hideReceipt,
   initializeUi,
   setNukeFlash,
   setNukeWarning,
+  setRunHintVisible,
+  showGapPopup,
   showMessage,
   showNukeRunOver,
+  showReceipt,
   updateClutchPedal,
+  updateGappingHud,
   updateHud,
   updateMinimap,
+  type CameraMode,
   type UiActions,
 } from './ui';
 import { NukeEasterEgg } from './nuke-event';
+import { CabinRig } from './cabin-rig';
+import { GappingScorer, TRAFFIC_TIERS, type GameMode, type TrafficTier } from './gapping-score';
+import { GappingSfx } from './gapping-sfx';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { BillboardManager } from './billboards';
 import { DEFAULT_SOUND_PROFILE } from './car-presets';
@@ -70,6 +79,10 @@ const player = new PlayerCar(world.scene, track, drivetrain);
 const traffic = new TrafficManager(world.scene, track);
 const billboards = new BillboardManager(world.scene);
 const nuke = new NukeEasterEgg(world.scene);
+world.scene.add(world.camera);
+const cabinRig = new CabinRig(world.camera);
+const gapping = new GappingScorer();
+const gappingSfx = new GappingSfx();
 const audio = new EngineAudio();
 audio.setExhaustEventHandler((event, flameSize) => {
   player.triggerExhaustFlames(event.intensity, flameSize);
@@ -202,15 +215,17 @@ function applyMapSettingsToWorld(next: MapSettings): void {
 
 let active = false;
 let started = false;
-let hoodView = false;
-let trafficDensity = 4;
-let oncomingDensity = 3;
+let cameraMode: CameraMode = 'chase';
+let lookBackHeld = false;
+let gameMode: GameMode = 'ranked';
+let trafficTier: TrafficTier = 'normal';
+let trafficDensity = TRAFFIC_TIERS.normal.sameDir;
+let oncomingDensity = TRAFFIC_TIERS.normal.oncoming;
 let lastGear = 0;
 let crashCount = 0;
 let passedCount = 0;
 let topSpeedKmh = 0;
 let cleanStreak = 0;
-let showcaseAngle = 0.65;
 let elapsedTime = 0;
 let cameraShake = 0;
 let crashCooldown = 0;
@@ -301,11 +316,26 @@ function resetRun(seed: string): void {
   crashCooldown = 0;
   nukeRunOverShown = false;
   hideNukeUi();
+  hideReceipt();
+  gapping.reset(gameMode, trafficTier);
+  setRunHintVisible(true);
   if (drivetrain.stats.preset?.id === 'tesla-model-s-plaid') {
     nuke.arm();
   } else {
     nuke.reset();
   }
+}
+
+function finishRunWithReceipt(): void {
+  active = false;
+  stopHeartbeats();
+  setRunHintVisible(false);
+  audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
+  showReceipt(
+    gapping.receipt(player.distance, topSpeedKmh),
+    drivetrain.stats.preset?.name ?? 'Custom build',
+    track.seed,
+  );
 }
 
 function pauseGame(): void {
@@ -362,6 +392,8 @@ const actions: UiActions = {
     started = false;
     nuke.reset();
     hideNukeUi();
+    hideReceipt();
+    setRunHintVisible(false);
     stopHeartbeats();
     audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
   },
@@ -376,10 +408,12 @@ const actions: UiActions = {
     started = false;
     nuke.reset();
     hideNukeUi();
+    hideReceipt();
+    setRunHintVisible(false);
     stopHeartbeats();
     audio.suspend().catch((error: unknown) => console.error('Unable to stop engine audio:', error));
   },
-  setCameraMode: (mode) => { hoodView = mode === 'hood'; },
+  setCameraMode: (mode) => { cameraMode = mode; },
   toggleMute: () => { showMessage(audio.toggleMute() ? 'AUDIO MUTED' : 'AUDIO ON'); },
   toggleEngine: (clutch) => drivetrain.toggleEngine(clutch),
   setVolume: (channel, value) => audio.setVolume(channel, value),
@@ -398,6 +432,17 @@ const actions: UiActions = {
   oncomingDensity: (value) => {
     oncomingDensity = value;
     traffic.setOncomingDensity(value, player.progress);
+  },
+  setMode: (mode) => { gameMode = mode; },
+  setTrafficTier: (tier) => {
+    trafficTier = tier;
+    trafficDensity = TRAFFIC_TIERS[tier].sameDir;
+    oncomingDensity = TRAFFIC_TIERS[tier].oncoming;
+    traffic.setDensity(trafficDensity, player.progress);
+    traffic.setOncomingDensity(oncomingDensity, player.progress);
+  },
+  endRun: () => {
+    if (started) finishRunWithReceipt();
   },
   clutchAssist: (enabled) => { drivetrain.clutchAssist = enabled; },
   setAbs: (enabled) => { drivetrain.abs = enabled; },
@@ -482,16 +527,17 @@ function updateCamera(dt: number): void {
   const target = playerPosition.clone();
   const desired = new THREE.Vector3();
   if (!started) {
-    // Live 3D garage showcase orbit framing the car in the open center gap!
-    showcaseAngle += dt * 0.22;
+    // Stable hero 3/4 view from the right shoulder so car is NEVER behind the left menu or median!
+    const sway = Math.sin(elapsedTime * 0.28) * 0.22;
+    const angle = 0.72 + sway;
     const radius = 6.2;
     desired.set(
-      playerPosition.x + Math.sin(showcaseAngle) * radius,
-      playerPosition.y + 1.85,
-      playerPosition.z + Math.cos(showcaseAngle) * radius,
+      playerPosition.x + Math.sin(angle) * radius,
+      playerPosition.y + 1.48,
+      playerPosition.z + Math.cos(angle) * radius,
     );
-    target.set(playerPosition.x - 0.35, playerPosition.y + 0.58, playerPosition.z);
-    world.camera.fov += (48 - world.camera.fov) * (1 - Math.exp(-4 * Math.max(0.016, dt)));
+    target.set(playerPosition.x - 1.55, playerPosition.y + 0.52, playerPosition.z + 0.2);
+    world.camera.fov += (44 - world.camera.fov) * (1 - Math.exp(-4 * Math.max(0.016, dt)));
     world.camera.updateProjectionMatrix();
     world.camera.position.copy(desired);
     world.camera.lookAt(target);
@@ -499,17 +545,47 @@ function updateCamera(dt: number): void {
     return;
   }
 
-  // Dynamic speed FOV (62° → 76° chase, 66° → 78° hood)
+  // Dynamic speed FOV (62° → 76° chase, 66° → 78° hood, 68° → 80° cabin)
   const absKmh = Math.abs(player.drivetrain.kmh);
-  const targetFov = hoodView
-    ? 66 + Math.min(12, absKmh * 0.05)
-    : 62 + Math.min(14, absKmh * 0.055);
+  const targetFov = cameraMode === 'cabin'
+    ? 68 + Math.min(12, absKmh * 0.05)
+    : cameraMode === 'hood'
+      ? 66 + Math.min(12, absKmh * 0.05)
+      : 62 + Math.min(14, absKmh * 0.055);
   if (Math.abs(world.camera.fov - targetFov) > 0.05) {
     world.camera.fov += (targetFov - world.camera.fov) * (1 - Math.exp(-5 * Math.max(0, dt)));
     world.camera.updateProjectionMatrix();
   }
 
-  if (hoodView) {
+  if (lookBackHeld) {
+    desired.copy(playerPosition).addScaledVector(forward, 1.4);
+    desired.y += 1.65;
+    target.copy(playerPosition).addScaledVector(forward, -45);
+    target.y += 0.85;
+    world.camera.position.copy(desired);
+    world.camera.lookAt(target);
+    world.updateEnvironment(world.camera.position);
+    return;
+  }
+
+  if (cameraMode === 'cabin') {
+    // Crisp forward driver eye-line framing the 8-lane highway behind the SVG cockpit overlay!
+    desired.copy(playerPosition).addScaledVector(forward, 0.25);
+    desired.y += 1.18;
+    target.copy(playerPosition).addScaledVector(forward, 54);
+    target.y += 0.65;
+    if (cameraShake > 0) {
+      desired.x += (Math.random() - 0.5) * cameraShake * 0.32;
+      desired.y += (Math.random() - 0.5) * cameraShake * 0.24;
+      cameraShake = Math.max(0, cameraShake - dt * 3.0);
+    }
+    world.camera.position.copy(desired);
+    world.camera.lookAt(target);
+    world.updateEnvironment(world.camera.position);
+    return;
+  }
+
+  if (cameraMode === 'hood') {
     // True locked Hood Cam seated cleanly above the windshield edge looking down the hood!
     desired.copy(playerPosition).addScaledVector(forward, 0.55);
     desired.y += 1.14;
@@ -602,18 +678,20 @@ function checkTrafficCollisions(): void {
       audio.crash();
       crashCount += 1;
       cleanStreak = 0;
+      gapping.recordHit();
       cameraShake = closingSpeed > 25 ? 3.5 : 2.2;
       crashCooldown = 1.2;
-      showMessage('Head-on!');
+      showMessage('Head-on! Combo reset');
     } else {
       drivetrain.crash(car.speed);
       player.separateFrom(car.mesh.position.x, car.mesh.position.z, 1);
       audio.crash();
       crashCount += 1;
       cleanStreak = 0;
+      gapping.recordHit();
       cameraShake = 1.2;
       crashCooldown = 1;
-      showMessage('CRASH! Speed reduced');
+      showMessage('Hit! Combo reset');
     }
   }
   contacts.clear();
@@ -668,9 +746,24 @@ function frame(now: number): void {
       if (gapBefore !== undefined && gapBefore > 0 && track.signedGap(player.progress, car.distance) <= 0) {
         passedCount += 1;
         cleanStreak += 1;
+        const carLat = track.nearestPoint(car.mesh.position.x, car.mesh.position.z, car.distance, 30).lateral;
+        const edgeClearance = Math.max(0, Math.abs(player.lateral - carLat) - (player.width + car.width) / 2);
+        const gapEvent = gapping.recordPass(car, edgeClearance, Math.abs(drivetrain.kmh), car.oncoming);
+        if (gapEvent) {
+          showGapPopup(gapEvent);
+          gappingSfx.playCloseCall(gapEvent.rating, gapEvent.combo, gapEvent.threaded);
+          if (gapEvent.rating === 'razor' || gapEvent.threaded) {
+            cameraShake = Math.max(cameraShake, 0.35);
+          }
+        }
       }
     }
     checkTrafficCollisions();
+    setRunHintVisible(gapping.elapsedS < 5.0);
+    const rankedEnded = gapping.update(dt, Math.abs(drivetrain.kmh));
+    if (rankedEnded) {
+      finishRunWithReceipt();
+    }
     if (mapSettings.timePasses) {
       lightingHour = (lightingHour + dt / 120) % 24;
     }
@@ -731,7 +824,7 @@ function frame(now: number): void {
   traffic.setNightLights(nightIntensity);
   updateHeadlightRig(headlightRig!, player.mesh.position, player.heading, nightIntensity);
 
-  // Real-time planar wet-road reflection anchored to the road centerline!
+  // Real-time planar wet-road reflection sized for 8-lane expressway!
   const wetness = mapSettings.weather === 'heavy-rain'
     ? 1.0
     : mapSettings.weather === 'rain'
@@ -750,6 +843,8 @@ function frame(now: number): void {
   );
 
   updateCamera(dt);
+  const rpmRatio = Math.max(0, Math.min(1, drivetrain.rpm / Math.max(1, drivetrain.stats.redline)));
+  cabinRig.update(dt, started && !lookBackHeld && cameraMode === 'cabin', player.currentSteerAngle, rpmRatio, Math.abs(drivetrain.kmh));
   const surfaceLabel = player.offRoad
     ? 'OFF-ROAD'
     : mapSettings.weather === 'snowfall'
@@ -757,11 +852,12 @@ function frame(now: number): void {
       : mapSettings.weather === 'rain' || mapSettings.weather === 'heavy-rain'
         ? 'WET'
         : 'DRY';
-  updateHud(drivetrain, input, player.distance, crashCount, passedCount, {
+  updateHud(drivetrain, input, player.distance, gapping.hits, passedCount, {
     topSpeedKmh,
     streak: cleanStreak,
     surfaceLabel,
   });
+  updateGappingHud(gapping);
 
   if (active) {
     const roadPts: { x: number; z: number }[] = [];
@@ -780,5 +876,15 @@ function frame(now: number): void {
   world.renderFrame(mapSettings.quality, Math.abs(drivetrain.kmh), nightIntensity);
   requestAnimationFrame(frame);
 }
+
+window.addEventListener('keydown', (event) => {
+  const tag = (event.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (event.key.toLowerCase() === 'b') lookBackHeld = true;
+});
+window.addEventListener('keyup', (event) => {
+  if (event.key.toLowerCase() === 'b') lookBackHeld = false;
+});
+window.addEventListener('blur', () => { lookBackHeld = false; });
 
 requestAnimationFrame(frame);
