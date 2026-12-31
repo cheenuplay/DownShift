@@ -31,6 +31,7 @@ export interface EngineAudioFrame {
   revLimit: boolean;
   wheelspin: boolean;
   skidding: boolean;
+  slipRatio?: number;
   braking: number;
   offRoad: boolean;
   blowOff?: boolean;
@@ -66,7 +67,14 @@ export class EngineAudio {
   private transmissionOscillator: OscillatorNode | null = null;
   private readonly engineSamples: EngineSample[] = [];
   private windGain: GainNode | null = null;
-  private tireGain: GainNode | null = null;
+  private tireScrubGain: GainNode | null = null;
+  private tireScrubFilter: BiquadFilterNode | null = null;
+  private tireSquealGain: GainNode | null = null;
+  private tireSquealFilter: BiquadFilterNode | null = null;
+  private tireHowlGain: GainNode | null = null;
+  private tireHowlFilter: BiquadFilterNode | null = null;
+  private tireChatterLfo: OscillatorNode | null = null;
+  private tireChatterGain: GainNode | null = null;
   private gravelGain: GainNode | null = null;
   private intakeGain: GainNode | null = null;
   private transmissionGain: GainNode | null = null;
@@ -162,22 +170,63 @@ export class EngineAudio {
     windFilter.connect(this.windGain);
     this.windGain.connect(this.effectsBus);
 
-    const tireFilter = context.createBiquadFilter();
-    tireFilter.type = 'bandpass';
-    tireFilter.frequency.value = 2200;
-    tireFilter.Q.value = 1.4;
-    this.tireGain = context.createGain();
-    this.tireGain.gain.value = 0;
-    noiseSource.connect(tireFilter);
-    tireFilter.connect(this.tireGain);
-    this.tireGain.connect(this.effectsBus);
+    // Layered realistic tire grip / scrub / squeal synthesizer (zero harsh white-noise hiss!)
+    const pinkSource = this.createPinkNoiseSource();
+    const tireBus = context.createBiquadFilter();
+    tireBus.type = 'lowpass';
+    tireBus.frequency.value = 2800; // Caps harsh fizzy highs
+    tireBus.Q.value = 0.7;
+    tireBus.connect(this.effectsBus);
+
+    // Layer A: warm rubber-on-asphalt scrub texture (low-mid)
+    this.tireScrubFilter = context.createBiquadFilter();
+    this.tireScrubFilter.type = 'bandpass';
+    this.tireScrubFilter.frequency.value = 520;
+    this.tireScrubFilter.Q.value = 1.0;
+    this.tireScrubGain = context.createGain();
+    this.tireScrubGain.gain.value = 0;
+    pinkSource.connect(this.tireScrubFilter);
+    this.tireScrubFilter.connect(this.tireScrubGain);
+    this.tireScrubGain.connect(tireBus);
+
+    // Layer B: resonant stick-slip tread squeal (mid, chatter-modulated)
+    this.tireSquealFilter = context.createBiquadFilter();
+    this.tireSquealFilter.type = 'bandpass';
+    this.tireSquealFilter.frequency.value = 1280;
+    this.tireSquealFilter.Q.value = 5.2;
+    this.tireSquealGain = context.createGain();
+    this.tireSquealGain.gain.value = 0;
+    pinkSource.connect(this.tireSquealFilter);
+    this.tireSquealFilter.connect(this.tireSquealGain);
+    this.tireSquealGain.connect(tireBus);
+
+    // Layer C: subtle secondary harmonic howl at high slip / fast corners
+    this.tireHowlFilter = context.createBiquadFilter();
+    this.tireHowlFilter.type = 'bandpass';
+    this.tireHowlFilter.frequency.value = 1920;
+    this.tireHowlFilter.Q.value = 7.0;
+    this.tireHowlGain = context.createGain();
+    this.tireHowlGain.gain.value = 0;
+    pinkSource.connect(this.tireHowlFilter);
+    this.tireHowlFilter.connect(this.tireHowlGain);
+    this.tireHowlGain.connect(tireBus);
+
+    // Subtle stick-slip rubber chatter LFO sweeping the squeal pitch
+    this.tireChatterLfo = context.createOscillator();
+    this.tireChatterLfo.type = 'sine';
+    this.tireChatterLfo.frequency.value = 18;
+    this.tireChatterGain = context.createGain();
+    this.tireChatterGain.gain.value = 0;
+    this.tireChatterLfo.connect(this.tireChatterGain);
+    this.tireChatterGain.connect(this.tireSquealFilter.frequency);
+    this.tireChatterLfo.start();
 
     const gravelFilter = context.createBiquadFilter();
     gravelFilter.type = 'lowpass';
-    gravelFilter.frequency.value = 520;
+    gravelFilter.frequency.value = 440;
     this.gravelGain = context.createGain();
     this.gravelGain.gain.value = 0;
-    noiseSource.connect(gravelFilter);
+    pinkSource.connect(gravelFilter);
     gravelFilter.connect(this.gravelGain);
     this.gravelGain.connect(this.effectsBus);
 
@@ -290,13 +339,34 @@ export class EngineAudio {
     this.updateSampleMix(rpm, engineLevel, now);
     this.windGain?.gain.setTargetAtTime(Math.min(0.18, frame.speed / 190), now, 0.12);
 
-    const tireLevel = frame.wheelspin || frame.skidding
-      ? 0.2
-      : frame.braking > 0.72
-        ? (frame.braking - 0.72) * 0.45
-        : 0;
-    this.tireGain?.gain.setTargetAtTime(tireLevel, now, 0.05);
-    this.gravelGain?.gain.setTargetAtTime(frame.offRoad ? 0.18 : 0, now, 0.07);
+    // Velocity & slip-proportional 3-layer tire grip/wheelspin synthesis
+    const absSpeed = Math.abs(frame.speed);
+    const speedFactor = Math.min(1, absSpeed / 22);
+    const slip = Math.max(0, Math.min(1, frame.slipRatio ?? 0));
+    const brakeSlip = frame.braking > 0.78 && absSpeed > 3 ? (frame.braking - 0.78) * 1.4 : 0;
+    let tireIntensity = 0;
+    if (frame.wheelspin) {
+      // Smooth launch chirp even at low wheel speed, deeper & stronger with higher slipRatio
+      tireIntensity = Math.min(1, 0.32 + slip * 1.35) * Math.min(1, 0.35 + speedFactor * 0.85);
+    } else if (frame.skidding) {
+      tireIntensity = Math.min(0.85, 0.25 + speedFactor * 0.6);
+    } else if (brakeSlip > 0) {
+      tireIntensity = Math.min(0.65, brakeSlip * speedFactor);
+    }
+    if (frame.offRoad) tireIntensity *= 0.25; // Dirt/gravel dominates off-road
+
+    const tireTau = tireIntensity > 0.02 ? 0.075 : 0.16;
+    const pitchLift = speedFactor * 360 + slip * 220;
+    this.tireScrubFilter?.frequency.setTargetAtTime(420 + speedFactor * 260, now, 0.08);
+    this.tireSquealFilter?.frequency.setTargetAtTime(1020 + pitchLift, now, 0.08);
+    this.tireHowlFilter?.frequency.setTargetAtTime(1680 + pitchLift * 1.15, now, 0.09);
+    this.tireChatterLfo?.frequency.setTargetAtTime(15 + speedFactor * 14, now, 0.1);
+    this.tireChatterGain?.gain.setTargetAtTime(tireIntensity * 42, now, 0.08);
+
+    this.tireScrubGain?.gain.setTargetAtTime(tireIntensity * 0.11, now, tireTau);
+    this.tireSquealGain?.gain.setTargetAtTime(Math.max(0, tireIntensity - 0.08) * 0.085, now, tireTau);
+    this.tireHowlGain?.gain.setTargetAtTime(Math.max(0, tireIntensity - 0.32) * 0.055, now, tireTau);
+    this.gravelGain?.gain.setTargetAtTime(frame.offRoad && absSpeed > 1 ? Math.min(0.16, 0.04 + speedFactor * 0.14) : 0, now, 0.09);
     this.intakeGain?.gain.setTargetAtTime(
       profile ? profile.intakeNoiseLevel * throttle * (0.35 + rpm / redline * 0.65) : 0,
       now,
@@ -681,6 +751,32 @@ export class EngineAudio {
     const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.start();
+    return source;
+  }
+
+  private createPinkNoiseSource(): AudioBufferSourceNode {
+    if (!this.context) throw new Error('Audio context is not initialized');
+    const context = this.context;
+    const length = context.sampleRate * 3;
+    const buffer = context.createBuffer(1, length, context.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Paul Kellet pink-noise filter: warm -3 dB/oct roll-off (sounds like real rubber/gravel!)
+    let b0 = 0; let b1 = 0; let b2 = 0; let b3 = 0; let b4 = 0; let b5 = 0; let b6 = 0;
+    for (let i = 0; i < length; i += 1) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+      b6 = white * 0.115926;
+    }
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;

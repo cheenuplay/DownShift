@@ -778,6 +778,7 @@ function frame(now: number): void {
       revLimit: drivetrain.status === 'revlimit',
       wheelspin: drivetrain.status === 'wheelspin',
       skidding: player.skidding,
+      slipRatio: drivetrain.wheelSlipRatio,
       braking: input.brake || input.handbrake ? 1 : 0,
       offRoad: player.offRoad,
       blowOff: drivetrain.blowOffEvent,

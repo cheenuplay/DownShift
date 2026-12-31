@@ -30,6 +30,7 @@
               <strong id="topbar-car-name">Custom build</strong>
               <span id="topbar-car-meta">Manual · Clutch</span>
             </div>
+            <button id="fullscreen-setup-btn" type="button" class="ghost-pill" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
             <button id="open-feedback-setup" type="button" class="ghost-pill">Report</button>
           </div>
         </header>
@@ -381,6 +382,7 @@
       <!-- Top Right: Camera / Pause / Menu + compact minimap -->
       <div class="hud-corner hud-tr">
         <div class="hud-btn-row">
+          <button id="hud-fullscreen" type="button" class="menu-button" title="Toggle Fullscreen (F)">⛶</button>
           <button id="hud-camera" type="button" class="menu-button cam-button">CAM: CHASE</button>
           <button id="pause" class="menu-button pause-button">Pause</button>
           <button id="menu" class="menu-button">Menu</button>
@@ -614,6 +616,18 @@
           <button id="nuke-retry" type="button" class="secondary">Try Again</button>
         </div>
       </section>
+    </div>
+
+    <!-- ============ FULLSCREEN PROMPT ============ -->
+    <div id="fullscreen-prompt" class="fs-prompt hidden" role="dialog" aria-label="Fullscreen prompt">
+      <div class="fs-copy">
+        <strong>Play in Fullscreen?</strong>
+        <small>Cleaner 8-lane view with no browser bars.</small>
+      </div>
+      <div class="fs-actions">
+        <button id="fs-accept" type="button" class="fs-btn primary-fs">Fullscreen</button>
+        <button id="fs-dismiss" type="button" class="fs-btn ghost-fs">Not now</button>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
