@@ -33,6 +33,7 @@ import { NukeEasterEgg } from './nuke-event';
 import { CabinRig } from './cabin-rig';
 import { GappingScorer, TRAFFIC_TIERS, type GameMode, type TrafficTier } from './gapping-score';
 import { GappingSfx } from './gapping-sfx';
+import { apiUrl } from './api-url';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { BillboardManager } from './billboards';
 import { DEFAULT_SOUND_PROFILE } from './car-presets';
@@ -281,7 +282,7 @@ function blockRemoteClient(): void {
 }
 
 function sendHeartbeat(): void {
-  void fetch('/api/heartbeat', {
+  void fetch(apiUrl('/api/heartbeat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clientId, seed: track.seed }),
@@ -374,7 +375,7 @@ const actions: UiActions = {
     }
     resetRun(runSeed);
     if (presetMode || isNewSeed) {
-      void fetch('/api/seed', {
+      void fetch(apiUrl('/api/seed'), {
         method: 'POST',
         body: JSON.stringify({ seed: track.seed }),
         headers: { 'Content-Type': 'application/json' },
@@ -469,7 +470,7 @@ const actions: UiActions = {
   updateRoutePreview: () => {},
   submitFeedback: async (kind, message) => {
     try {
-      const response = await fetch('/api/feedback', {
+      const response = await fetch(apiUrl('/api/feedback'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

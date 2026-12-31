@@ -163,6 +163,30 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       next();
       return;
     }
+
+    // Allow Capacitor Android WebView origins to reach the 3 public gameplay endpoints
+    const isPublicGameEndpoint =
+      pathname === '/api/seed' ||
+      pathname === '/api/heartbeat' ||
+      pathname === '/api/feedback';
+    if (isPublicGameEndpoint) {
+      const origin = firstHeaderValue(req.headers.origin);
+      if (
+        origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost'
+      ) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      }
+      if (req.method === 'OPTIONS') {
+        sendEmpty(res, 204);
+        return;
+      }
+    }
+
     const store = options.store;
 
     if (pathname === '/api/seed' && req.method === 'POST') {
