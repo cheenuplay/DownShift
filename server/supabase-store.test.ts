@@ -161,4 +161,91 @@ describe('Supabase service store', () => {
     expect(calls[0]?.method).toBe('POST');
     expect(calls[0]?.url).toContain('/rest/v1/feedback');
   });
+
+  it('verifies Supabase Auth admin credentials against portfolio_admins', async () => {
+    const calls: Array<{ url: string; method: string; apikey: string | null }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = input instanceof Request
+        ? input.url
+        : input instanceof URL
+          ? input.href
+          : input;
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method: init?.method ?? 'GET', apikey: headers.get('apikey') });
+      if (url.includes('/auth/v1/token?grant_type=password')) {
+        return new Response(JSON.stringify({
+          user: { id: 'admin-uid-1', email: 'admin@example.com' },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ user_id: 'admin-uid-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new SupabaseSeedStore(
+      'https://example.supabase.co',
+      'test-service-role-key',
+      fetcher,
+      'test-anon-key',
+    );
+
+    await expect(store.verifyAdminCredentials('admin@example.com', 'secret'))
+      .resolves.toEqual({ ok: true, userId: 'admin-uid-1', email: 'admin@example.com' });
+    expect(calls[0]).toEqual({
+      url: 'https://example.supabase.co/auth/v1/token?grant_type=password',
+      method: 'POST',
+      apikey: 'test-anon-key',
+    });
+    expect(calls[1]?.url).toContain('/rest/v1/portfolio_admins');
+    expect(calls[1]?.apikey).toBe('test-service-role-key');
+  });
+
+  it('rejects non-admin users and invalid credentials cleanly', async () => {
+    const nonAdminFetcher: typeof fetch = async (input) => {
+      const url = input instanceof Request
+        ? input.url
+        : input instanceof URL
+          ? input.href
+          : input;
+      if (url.includes('/auth/v1/token')) {
+        return new Response(JSON.stringify({
+          user: { id: 'user-uid-2', email: 'user@example.com' },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('null', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const nonAdminStore = new SupabaseSeedStore(
+      'https://example.supabase.co',
+      'test-service-role-key',
+      nonAdminFetcher,
+    );
+    await expect(nonAdminStore.verifyAdminCredentials('user@example.com', 'secret'))
+      .resolves.toEqual({ ok: false, reason: 'not_admin' });
+
+    const invalidFetcher: typeof fetch = async () => new Response(JSON.stringify({
+      error_code: 'invalid_credentials',
+      msg: 'Invalid login credentials',
+    }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    const invalidStore = new SupabaseSeedStore(
+      'https://example.supabase.co',
+      'test-service-role-key',
+      invalidFetcher,
+    );
+    await expect(invalidStore.verifyAdminCredentials('admin@example.com', 'wrong'))
+      .resolves.toEqual({ ok: false, reason: 'invalid_credentials' });
+
+    const badKeyFetcher: typeof fetch = async () => new Response(JSON.stringify({
+      message: 'Unregistered API key',
+    }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+    const badKeyStore = new SupabaseSeedStore(
+      'https://example.supabase.co',
+      'stale-key',
+      badKeyFetcher,
+    );
+    await expect(badKeyStore.verifyAdminCredentials('admin@example.com', 'pw'))
+      .rejects.toThrow('Unregistered API key');
+  });
 });

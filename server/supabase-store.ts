@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  type AdminLoginResult,
   type BanDuration,
   type BanRecord,
   type CreateFeedbackInput,
@@ -205,6 +206,7 @@ export class SupabaseSeedStore implements SeedStore {
     private readonly supabaseUrl: string | undefined,
     private readonly secretKey: string | undefined,
     private readonly fetcher?: typeof fetch,
+    private readonly authKey?: string | undefined,
   ) {}
 
   private client(): SupabaseClient<SupabaseDatabase> {
@@ -517,6 +519,95 @@ export class SupabaseSeedStore implements SeedStore {
       if (!row) throw new Error('Supabase response has no updated notification row');
       return mapNotification(row);
     });
+  }
+
+  async verifyAdminCredentials(email: string, password: string): Promise<AdminLoginResult> {
+    const supabaseUrl = this.supabaseUrl;
+    const secretKey = this.secretKey;
+    const missingVariables: string[] = [];
+    if (!supabaseUrl) missingVariables.push('SUPABASE_URL or VITE_SUPABASE_URL');
+    if (!secretKey) {
+      missingVariables.push('SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY');
+    }
+    if (missingVariables.length > 0 || !supabaseUrl || !secretKey) {
+      throw new MissingConfigurationError(missingVariables);
+    }
+
+    const fetchFn = this.fetcher ?? fetch;
+    const tokenUrl = `${supabaseUrl.replace(/\/+$/, '')}/auth/v1/token?grant_type=password`;
+    const apiKey = this.authKey?.trim() || secretKey;
+
+    let response: Response;
+    try {
+      response = await fetchFn(tokenUrl, {
+        method: 'POST',
+        headers: {
+          apikey: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email, password }),
+      });
+    } catch (error) {
+      throw new SupabaseCallError('admin sign in', 'NETWORK_ERROR', errorMessage(error));
+    }
+
+    const payload = await response.json().catch(() => null) as {
+      user?: { id?: unknown; email?: unknown };
+      error_code?: unknown;
+      error?: unknown;
+      error_description?: unknown;
+      msg?: unknown;
+      message?: unknown;
+    } | null;
+
+    if (!response.ok) {
+      const code = typeof payload?.error_code === 'string'
+        ? payload.error_code
+        : typeof payload?.error === 'string'
+          ? payload.error
+          : `HTTP_${response.status}`;
+      const message = typeof payload?.msg === 'string'
+        ? payload.msg
+        : typeof payload?.error_description === 'string'
+          ? payload.error_description
+          : typeof payload?.message === 'string'
+            ? payload.message
+            : `Auth request failed (${response.status})`;
+      const lower = `${code} ${message}`.toLowerCase();
+      const isApiKeyFailure = lower.includes('api key') ||
+        lower.includes('apikey') ||
+        lower.includes('unregistered');
+      if (
+        !isApiKeyFailure &&
+        (response.status === 400 || response.status === 401) &&
+        (
+          lower.includes('invalid_credentials') ||
+          lower.includes('invalid login credentials') ||
+          lower.includes('email not confirmed') ||
+          lower.includes('email_not_confirmed') ||
+          lower.includes('invalid_grant')
+        )
+      ) {
+        return { ok: false, reason: 'invalid_credentials' };
+      }
+      throw new SupabaseCallError('admin sign in', code, message);
+    }
+
+    const userId = typeof payload?.user?.id === 'string' ? payload.user.id : '';
+    const userEmail = typeof payload?.user?.email === 'string' ? payload.user.email : email;
+    if (!userId) {
+      throw new SupabaseCallError('admin sign in', 'INVALID_RESPONSE', 'Auth response has no user id');
+    }
+
+    const adminRow = await this.run('select portfolio admin', () => this.client()
+      .from('portfolio_admins')
+      .select('user_id')
+      .eq('user_id', userId)
+      .maybeSingle());
+    if (!adminRow) {
+      return { ok: false, reason: 'not_admin' };
+    }
+    return { ok: true, userId, email: userEmail };
   }
 
   async deleteNotification(id: number): Promise<void> {

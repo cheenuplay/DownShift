@@ -20,17 +20,26 @@
 
       <section id="login-panel" class="panel login-panel">
         <h2>Private console</h2>
-        <p>Enter the secret phrase to continue.</p>
+        <p>Sign in with your Supabase admin email &amp; password (same account as <code>cheenuplay-portfolio.vercel.app/dev</code>).</p>
         <form id="login-form">
-          <label for="phrase">Secret phrase</label>
+          <label for="email">Email</label>
           <input
-            id="phrase"
-            name="phrase"
+            id="email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            placeholder="you@example.com"
+            required
+          />
+          <label for="password">Password</label>
+          <input
+            id="password"
+            name="password"
             type="password"
             autocomplete="current-password"
             required
           />
-          <button class="button primary" type="submit">Enter</button>
+          <button class="button primary" type="submit">Sign in</button>
           <p id="login-message" class="message" aria-live="polite"></p>
         </form>
       </section>
@@ -47,7 +56,7 @@
           <div class="health-checks">
             <span>SUPABASE_URL <strong id="health-url">Checking</strong></span>
             <span>SECRET_KEY <strong id="health-key">Checking</strong></span>
-            <span>DEV_PHRASE <strong id="health-phrase">Checking</strong></span>
+            <span>ADMIN_AUTH <strong id="health-auth">Checking</strong></span>
             <span>SESSION_SECRET <strong id="health-session">Checking</strong></span>
           </div>
           <p id="health-error" class="health-error hidden"></p>

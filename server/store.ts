@@ -101,7 +101,12 @@ export interface SeedStats {
   recent: RecentSeed[];
 }
 
+export type AdminLoginResult =
+  | { ok: true; userId: string; email: string }
+  | { ok: false; reason: 'invalid_credentials' | 'not_admin' };
+
 export interface SeedStore {
+  verifyAdminCredentials(email: string, password: string): Promise<AdminLoginResult>;
   insertSeed(seed: string, ipV4: string | null, createdAt: number): Promise<void>;
   getStats(now: number, activeWindowSeconds: number): Promise<SeedStats>;
   checkHealth(activeWindowSeconds: number): Promise<void>;

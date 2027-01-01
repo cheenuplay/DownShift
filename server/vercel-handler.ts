@@ -9,7 +9,6 @@ export function createVercelHandler() {
     process.env.VITE_SUPABASE_URL,
     process.env.SUPABASE_SECRET_KEY,
     process.env.SUPABASE_SERVICE_ROLE_KEY,
-    process.env.DEV_PHRASE,
     process.env.SESSION_SECRET,
   ];
   return (req: IncomingMessage, res: ServerResponse): void => {

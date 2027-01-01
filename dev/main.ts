@@ -73,7 +73,7 @@ interface SystemHealth {
   env: {
     SUPABASE_URL: boolean;
     SECRET_KEY: boolean;
-    DEV_PHRASE: boolean;
+    ADMIN_AUTH: boolean;
     SESSION_SECRET: boolean;
   };
   supabaseReachable: boolean;
@@ -91,7 +91,8 @@ function element<T extends HTMLElement>(id: string): T {
 const loginPanel = element<HTMLElement>('login-panel');
 const dashboard = element<HTMLElement>('dashboard');
 const loginForm = element<HTMLFormElement>('login-form');
-const phraseInput = element<HTMLInputElement>('phrase');
+const emailInput = element<HTMLInputElement>('email');
+const passwordInput = element<HTMLInputElement>('password');
 const loginMessage = element<HTMLParagraphElement>('login-message');
 const logoutButton = element<HTMLButtonElement>('logout');
 const refreshState = element<HTMLElement>('refresh-state');
@@ -550,7 +551,7 @@ function renderSystemHealth(health: SystemHealth): void {
   const environmentRows: Array<[string, boolean]> = [
     ['health-url', health.env.SUPABASE_URL],
     ['health-key', health.env.SECRET_KEY],
-    ['health-phrase', health.env.DEV_PHRASE],
+    ['health-auth', health.env.ADMIN_AUTH],
     ['health-session', health.env.SESSION_SECRET],
   ];
   for (const [id, configured] of environmentRows) {
@@ -697,21 +698,26 @@ banForm.addEventListener('submit', (event) => {
 loginForm.addEventListener('submit', (event) => {
   event.preventDefault();
   loginMessage.textContent = '';
-  const phrase = phraseInput.value;
+  const email = emailInput.value.trim();
+  const password = passwordInput.value;
   void fetch('/api/dev/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phrase }),
+    body: JSON.stringify({ email, password }),
   }).then((response) => {
     if (response.status === 204) {
-      phraseInput.value = '';
+      passwordInput.value = '';
       showDashboard();
       return;
     }
     if (response.status === 429) loginMessage.textContent = 'Too many attempts. Try again later.';
-    else if (response.status === 503) {
+    else if (response.status === 403) {
+      loginMessage.textContent = 'This account is not listed in portfolio_admins.';
+    } else if (response.status === 503) {
       loginMessage.textContent = 'Console unavailable. Check the Supabase server configuration.';
-    } else loginMessage.textContent = 'Unable to sign in with that phrase.';
+    } else if (response.status >= 500) {
+      loginMessage.textContent = 'Database error (HTTP 500) — check Supabase/Vercel logs.';
+    } else loginMessage.textContent = 'Invalid email or password.';
   }).catch(() => {
     loginMessage.textContent = 'Console is unavailable. Check the server configuration.';
   });

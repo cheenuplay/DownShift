@@ -36,9 +36,9 @@ export function createApplicationApiMiddleware(
   const secretKey = env.SUPABASE_SECRET_KEY?.trim() ||
     env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
     undefined;
-  const devPhrase = env.DEV_PHRASE?.trim() || undefined;
+  const authKey = env.SUPABASE_ANON_KEY?.trim() || env.VITE_SUPABASE_ANON_KEY?.trim() || undefined;
   const sessionSecret = env.SESSION_SECRET?.trim() || undefined;
-  const store = new SupabaseSeedStore(supabaseUrl, secretKey);
+  const store = new SupabaseSeedStore(supabaseUrl, secretKey, undefined, authKey);
   const configuredActiveWindow = Number(env.ACTIVE_WINDOW_SECONDS);
   const activeWindowSeconds = Number.isSafeInteger(configuredActiveWindow) &&
       configuredActiveWindow > 0
@@ -47,19 +47,16 @@ export function createApplicationApiMiddleware(
   const secrets = [
     supabaseUrl,
     secretKey,
-    devPhrase,
     sessionSecret,
     env.SUPABASE_URL,
     env.VITE_SUPABASE_URL,
     env.SUPABASE_SECRET_KEY,
     env.SUPABASE_SERVICE_ROLE_KEY,
-    env.DEV_PHRASE,
     env.SESSION_SECRET,
   ];
 
   const middleware = createApiMiddleware({
     store,
-    devPhrase,
     sessionSecret,
     trustProxy: env.TRUST_PROXY === '1',
     vercelDeployment: env.VERCEL === '1',
@@ -67,7 +64,7 @@ export function createApplicationApiMiddleware(
     environment: {
       SUPABASE_URL: isSet(env.SUPABASE_URL),
       SECRET_KEY: isSet(secretKey),
-      DEV_PHRASE: isSet(devPhrase),
+      ADMIN_AUTH: isSet(supabaseUrl) && isSet(secretKey),
       SESSION_SECRET: isSet(sessionSecret),
     },
     reportHealthError: createHealthErrorReporter(secrets),

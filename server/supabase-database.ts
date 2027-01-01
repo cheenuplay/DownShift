@@ -163,6 +163,11 @@ export interface SupabaseDatabase {
           created_at?: string;
         }
       >;
+      portfolio_admins: Table<
+        { user_id: string; created_at: string },
+        { user_id: string; created_at?: string },
+        { user_id?: string; created_at?: string }
+      >;
     };
     Views: {
       active_bans: {

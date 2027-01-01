@@ -5,7 +5,6 @@ import {
   createClearedSessionCookie,
   createSessionCookie,
   getCookieValue,
-  phraseMatches,
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from './auth.js';
@@ -26,7 +25,6 @@ export type ApiMiddleware = (
 
 export interface ApiOptions {
   store: SeedStore;
-  devPhrase: string | undefined;
   sessionSecret: string | undefined;
   trustProxy: boolean;
   vercelDeployment: boolean;
@@ -34,7 +32,7 @@ export interface ApiOptions {
   environment: {
     SUPABASE_URL: boolean;
     SECRET_KEY: boolean;
-    DEV_PHRASE: boolean;
+    ADMIN_AUTH: boolean;
     SESSION_SECRET: boolean;
   };
   reportHealthError: (error: unknown) => string;
@@ -374,11 +372,8 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         return;
       }
 
-      if (!options.devPhrase || !options.sessionSecret) {
-        const missing: string[] = [];
-        if (!options.devPhrase) missing.push('DEV_PHRASE');
-        if (!options.sessionSecret) missing.push('SESSION_SECRET');
-        throw new MissingConfigurationError(missing);
+      if (!options.sessionSecret) {
+        throw new MissingConfigurationError(['SESSION_SECRET']);
       }
 
       let bodyValue: unknown;
@@ -392,11 +387,14 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
         throw error;
       }
       const body = objectBody(bodyValue);
-      if (!body || typeof body.phrase !== 'string') {
+      const email = typeof body?.email === 'string' ? body.email.trim() : '';
+      const password = typeof body?.password === 'string' ? body.password : '';
+      if (!email || !password || email.length > 254 || password.length > 256) {
         failureResponse(res, 400, 'Invalid login request');
         return;
       }
-      if (!phraseMatches(body.phrase, options.devPhrase)) {
+      const loginResult = await store.verifyAdminCredentials(email, password);
+      if (!loginResult.ok) {
         if (!await store.hitRateLimit(
           loginRateLimitKey,
           RATE_LIMIT_POLICY.login.limit,
@@ -404,6 +402,10 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
           requestTime,
         )) {
           failureResponse(res, 429, 'Too many login attempts. Try again later.');
+          return;
+        }
+        if (loginResult.reason === 'not_admin') {
+          failureResponse(res, 403, 'This account is not in portfolio_admins');
           return;
         }
         failureResponse(res, 401, 'Authentication failed');
