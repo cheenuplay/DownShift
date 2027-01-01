@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d0d0c" />
     <title>GEAR Up: DownShift</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -453,18 +453,76 @@
       </div>
     </aside>
 
-    <!-- ============ TOUCH CONTROLS ============ -->
+    <!-- ============ TOUCH CONTROLS (REFERENCE SYMBOL LAYOUT) ============ -->
     <div id="touch-controls" aria-label="Driving controls">
-      <div class="touch-cluster steering-cluster">
-        <button data-control="steerLeft">◀</button><button data-control="steerRight">▶</button>
+      <!-- Bottom-Left: Tilted diamond steering arrows (< / >) -->
+      <div class="tc-steer-group">
+        <button class="tc-diamond" data-control="steerLeft" aria-label="Steer left">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="tc-diamond" data-control="steerRight" aria-label="Steer right">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
-      <div class="touch-cluster shift-cluster">
-        <button data-action="shiftDown">Q</button><button data-control="clutch">CL</button><button data-action="shiftUp">E</button><button data-action="handbrake" aria-label="Toggle handbrake" aria-pressed="false">HB</button>
+
+      <!-- Mid-Left Arc: Clutch disc, H-gate Shift Up (+), H-gate Shift Down (-) -->
+      <div class="tc-gear-arc">
+        <button class="tc-round tc-clutch" data-control="clutch" aria-label="Clutch">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="2"/>
+            <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M12 3.8v4.5M12 15.7v4.5M3.8 12h4.5M15.7 12h4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="tc-round tc-shift-up" data-action="shiftUp" aria-label="Shift up">
+          <svg viewBox="0 0 28 24" aria-hidden="true">
+            <path d="M4 6v12M11 6v12M18 6v12M4 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M23.5 3v6M20.5 6h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="tc-round tc-shift-down" data-action="shiftDown" aria-label="Shift down">
+          <svg viewBox="0 0 28 24" aria-hidden="true">
+            <path d="M4 6v12M11 6v12M18 6v12M4 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M20.5 18h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
       </div>
-      <div class="touch-cluster pedal-cluster">
-        <button data-control="brake">BRAKE</button><button data-control="throttle" class="gas">GAS</button>
+
+      <!-- Bottom-Right: Handbrake lever (upper-left), Brake (⌄), Tall Gas (⌃) -->
+      <div class="tc-pedal-group">
+        <button class="tc-round tc-handbrake" data-action="handbrake" aria-label="Toggle handbrake" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 17h14M7 17l9-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <rect x="14.5" y="4.5" width="4.5" height="2.8" rx="1.2" transform="rotate(42 16.5 6)" fill="currentColor"/>
+            <circle cx="7" cy="17" r="1.8" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="tc-pedal tc-brake" data-control="brake" aria-label="Brake">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="tc-pedal tc-gas" data-control="throttle" aria-label="Throttle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
-      <button id="touch-pause" data-action="pause" class="touch-pause">Ⅱ</button>
+
+      <!-- Top-Left Utility Icons (Pause / Camera / Engine power) -->
+      <div class="tc-top-icons">
+        <button id="touch-pause" class="tc-round tc-util" data-action="pause" aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        </button>
+        <button class="tc-round tc-util" data-action="camera" aria-label="Switch camera">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="7" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M15 10l6-3v10l-6-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="tc-round tc-util" data-action="engine" aria-label="Toggle engine" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M7.5 6.8a7 7 0 1 0 9 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
     </div>
 
     <!-- ============ PAUSE & SETTINGS ============ -->
@@ -628,6 +686,32 @@
         <button id="fs-accept" type="button" class="fs-btn primary-fs">Fullscreen</button>
         <button id="fs-dismiss" type="button" class="fs-btn ghost-fs">Not now</button>
       </div>
+    </div>
+
+    <!-- ============ DEVELOPER NOTIFICATION BANNER ============ -->
+    <div id="notify-banner" class="notify-banner hidden" role="status" aria-live="polite">
+      <div class="notify-body">
+        <strong id="notify-banner-title">Notice</strong>
+        <span id="notify-banner-msg"></span>
+      </div>
+      <div class="notify-actions">
+        <a id="notify-banner-cta" class="fs-btn primary-fs" href="#" target="_blank" rel="noopener noreferrer" hidden>Open</a>
+        <button id="notify-banner-close" type="button" class="notify-close" aria-label="Dismiss notification">×</button>
+      </div>
+    </div>
+
+    <!-- ============ AUTO UPDATE AVAILABLE MODAL ============ -->
+    <div id="update-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="update-title">
+      <section class="panel update-panel">
+        <p class="eyebrow">UPDATE AVAILABLE</p>
+        <h2 id="update-title">New Version Ready</h2>
+        <p id="update-version" class="update-version">v2.0.1 → v2.0.2</p>
+        <p id="update-notes" class="update-notes"></p>
+        <div class="update-actions">
+          <a id="update-download" class="primary update-dl-btn" href="#" target="_blank" rel="noopener noreferrer">Download Update</a>
+          <button id="update-later" type="button" class="secondary">Later</button>
+        </div>
+      </section>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

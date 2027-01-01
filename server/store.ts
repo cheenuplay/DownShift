@@ -64,6 +64,30 @@ export interface UpdateFeedbackInput {
   status?: FeedbackStatus;
 }
 
+export type NotificationLevel = 'info' | 'update' | 'warning' | 'alert';
+
+export interface NotificationRecord {
+  id: number;
+  title: string;
+  message: string;
+  level: NotificationLevel;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  active: boolean;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+export interface CreateNotificationInput {
+  title: string;
+  message: string;
+  level: NotificationLevel;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
 export interface SeedStats {
   totalUsers: number;
   activeUsers: number;
@@ -114,4 +138,9 @@ export interface SeedStore {
   getFeedback(limit: number): Promise<FeedbackRecord[]>;
   updateFeedback(id: number, input: UpdateFeedbackInput): Promise<FeedbackRecord>;
   deleteFeedback(id: number): Promise<void>;
+  getActiveNotifications(now: number, limit: number): Promise<NotificationRecord[]>;
+  getAllNotifications(limit: number): Promise<NotificationRecord[]>;
+  createNotification(input: CreateNotificationInput): Promise<NotificationRecord>;
+  setNotificationActive(id: number, active: boolean): Promise<NotificationRecord>;
+  deleteNotification(id: number): Promise<void>;
 }

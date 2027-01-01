@@ -30,6 +30,7 @@ import {
   presetGearSpeedAtRedline,
 } from './vehicle-dynamics';
 
+import { Capacitor } from '@capacitor/core';
 import {
   buildReceiptShareText,
   formatTimer,
@@ -1192,61 +1193,68 @@ export function initializeUi(
   });
   $('quit-to-setup').addEventListener('click', quitToSetup);
 
-  // Fullscreen toggle + non-intrusive ask prompt
+  // Fullscreen toggle + non-intrusive ask prompt (completely hidden inside native Android APK!)
+  const isNativeApp = Capacitor.isNativePlatform();
   const fsPrompt = document.getElementById('fullscreen-prompt');
   const fsSetupBtn = document.getElementById('fullscreen-setup-btn');
   const fsHudBtn = document.getElementById('hud-fullscreen');
-  const syncFullscreenLabels = (): void => {
-    const active = Boolean(document.fullscreenElement);
-    if (fsSetupBtn) fsSetupBtn.textContent = active ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
-    if (fsHudBtn) fsHudBtn.title = active ? 'Exit Fullscreen (F)' : 'Toggle Fullscreen (F)';
-  };
-  const toggleFullscreen = async (): Promise<void> => {
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
-      showMessage('Fullscreen unavailable in this window');
-    }
-    syncFullscreenLabels();
-  };
-  const hideFsPrompt = (remember = true): void => {
+  if (isNativeApp) {
     fsPrompt?.classList.add('hidden');
-    if (remember) {
-      try { sessionStorage.setItem('dsFsDismissed', '1'); } catch {}
-    }
-  };
-  fsSetupBtn?.addEventListener('click', () => { void toggleFullscreen(); });
-  fsHudBtn?.addEventListener('click', () => { void toggleFullscreen(); });
-  document.getElementById('fs-accept')?.addEventListener('click', () => {
-    hideFsPrompt(true);
-    void toggleFullscreen();
-  });
-  document.getElementById('fs-dismiss')?.addEventListener('click', () => hideFsPrompt(true));
-  document.addEventListener('fullscreenchange', () => {
-    syncFullscreenLabels();
-    if (document.fullscreenElement) hideFsPrompt(false);
-  });
-  window.addEventListener('keydown', (event) => {
-    const tag = (event.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (event.key.toLowerCase() === 'f' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (fsSetupBtn) fsSetupBtn.hidden = true;
+    if (fsHudBtn) fsHudBtn.hidden = true;
+  } else {
+    const syncFullscreenLabels = (): void => {
+      const active = Boolean(document.fullscreenElement);
+      if (fsSetupBtn) fsSetupBtn.textContent = active ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
+      if (fsHudBtn) fsHudBtn.title = active ? 'Exit Fullscreen (F)' : 'Toggle Fullscreen (F)';
+    };
+    const toggleFullscreen = async (): Promise<void> => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        showMessage('Fullscreen unavailable in this window');
+      }
+      syncFullscreenLabels();
+    };
+    const hideFsPrompt = (remember = true): void => {
+      fsPrompt?.classList.add('hidden');
+      if (remember) {
+        try { sessionStorage.setItem('dsFsDismissed', '1'); } catch {}
+      }
+    };
+    fsSetupBtn?.addEventListener('click', () => { void toggleFullscreen(); });
+    fsHudBtn?.addEventListener('click', () => { void toggleFullscreen(); });
+    document.getElementById('fs-accept')?.addEventListener('click', () => {
+      hideFsPrompt(true);
       void toggleFullscreen();
-    }
-  });
-  try {
-    if (
-      document.fullscreenEnabled &&
-      !document.fullscreenElement &&
-      sessionStorage.getItem('dsFsDismissed') !== '1'
-    ) {
-      fsPrompt?.classList.remove('hidden');
-    }
-  } catch {}
-  syncFullscreenLabels();
+    });
+    document.getElementById('fs-dismiss')?.addEventListener('click', () => hideFsPrompt(true));
+    document.addEventListener('fullscreenchange', () => {
+      syncFullscreenLabels();
+      if (document.fullscreenElement) hideFsPrompt(false);
+    });
+    window.addEventListener('keydown', (event) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.key.toLowerCase() === 'f' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        void toggleFullscreen();
+      }
+    });
+    try {
+      if (
+        document.fullscreenEnabled &&
+        !document.fullscreenElement &&
+        sessionStorage.getItem('dsFsDismissed') !== '1'
+      ) {
+        fsPrompt?.classList.remove('hidden');
+      }
+    } catch {}
+    syncFullscreenLabels();
+  }
   $('end-run-receipt').addEventListener('click', () => {
     pauseOverlay.classList.add('hidden');
     clearControls();
@@ -1553,6 +1561,8 @@ export function initializeUi(
         setControlGlow('handbrake', controls.handbrake);
       } else if (action === 'engine') {
         actions.toggleEngine(controls.clutchPedal);
+      } else if (action === 'camera') {
+        cycleCamera();
       }
     });
     const release = (event: PointerEvent): void => {

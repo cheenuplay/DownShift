@@ -678,6 +678,47 @@ input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent
 .nuke-stats b { display: block; margin-top: 3px; color: #ffcf7a; font-size: 16px; }
 .nuke-actions { display: grid; gap: 10px; }
 
+/* Developer Push Notification Banner */
+.notify-banner {
+  position: fixed;
+  left: 50%;
+  top: calc(max(12px, env(safe-area-inset-top)) + 2px);
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(14, 14, 13, 0.95);
+  border: 1px solid rgba(92, 225, 230, 0.55);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(14px);
+}
+.notify-banner.hidden { display: none; }
+.notify-banner.level-update { border-color: rgba(169, 224, 95, 0.72); }
+.notify-banner.level-warning { border-color: rgba(255, 170, 59, 0.78); }
+.notify-banner.level-alert { border-color: rgba(255, 79, 66, 0.85); }
+.notify-body { display: grid; gap: 2px; min-width: 0; }
+.notify-body strong { color: var(--cream); font-size: 12px; font-weight: 800; }
+.notify-body span { color: rgba(245, 240, 230, 0.78); font: 500 10px/1.35 var(--mono); word-wrap: break-word; }
+.notify-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.notify-actions a { text-decoration: none; }
+.notify-close {
+  width: 28px; height: 28px; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08); color: var(--cream);
+  font-size: 18px; line-height: 1; display: grid; place-items: center;
+}
+
+/* Auto Update Available Modal */
+#update-overlay { z-index: 30; }
+.update-panel { max-width: 420px; width: 100%; border-color: rgba(169, 224, 95, 0.45); }
+.update-version { margin: 4px 0 10px; color: var(--lime); font: 800 12px var(--mono); }
+.update-notes { margin: 0 0 16px; color: rgba(245, 240, 230, 0.78); font: 11px/1.5 var(--mono); white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+.update-actions { display: grid; gap: 8px; }
+.update-dl-btn { text-align: center; text-decoration: none; display: block; }
+
 /* Fullscreen Ask Card */
 .fs-prompt {
   position: fixed;
@@ -713,28 +754,204 @@ input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent
 .ghost-fs { background: rgba(255, 255, 255, 0.08); color: rgba(245, 240, 230, 0.78); }
 .ghost-fs:hover { background: rgba(255, 255, 255, 0.14); color: var(--cream); }
 
-/* Touch Controls */
-#touch-controls { position: fixed; z-index: 3; inset: auto 0 140px; display: none; justify-content: space-between; padding: 0 14px; pointer-events: none; }
-.touch-cluster { display: flex; gap: 8px; align-items: end; pointer-events: auto; }
-.touch-cluster button { min-width: 52px; height: 52px; border-radius: 50%; color: var(--cream); background: rgba(12,12,11,0.74); border: 1px solid rgba(255,255,255,0.28); font: 700 11px var(--mono); }
-.touch-cluster button.active { background: var(--accent); color: #160c05; }
-.touch-pause { display: none; position: fixed; top: 14px; right: 76px; width: 38px; height: 34px; border-radius: 8px; pointer-events: auto; background: var(--card); border: 1px solid var(--border); }
+/* ============ TOUCH CONTROLS — REFERENCE TRANSLUCENT SYMBOL LAYOUT ============ */
+#touch-controls {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+#touch-controls button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(18, 19, 21, 0.34);
+  border: 1.8px solid rgba(255, 255, 255, 0.38);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background .08s, border-color .08s, transform .08s;
+}
+#touch-controls button svg {
+  display: block;
+  pointer-events: none;
+}
+#touch-controls button.active {
+  background: rgba(232, 122, 61, 0.52);
+  border-color: rgba(255, 215, 170, 0.95);
+  color: #fff;
+}
+
+/* Bottom-left tilted diamond steer buttons (< / >) */
+.tc-steer-group { pointer-events: none; }
+.tc-diamond {
+  width: 82px;
+  height: 82px;
+  border-radius: 18px;
+  transform: rotate(45deg);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 10px);
+}
+.tc-diamond svg {
+  width: 34px;
+  height: 34px;
+  transform: rotate(-45deg);
+}
+.tc-diamond[data-control="steerLeft"] {
+  left: calc(max(26px, env(safe-area-inset-left)) + 6px);
+}
+.tc-diamond[data-control="steerRight"] {
+  left: calc(max(26px, env(safe-area-inset-left)) + 118px);
+}
+.tc-diamond.active { transform: rotate(45deg) scale(0.95); }
+
+/* Mid-left arc: Clutch, H-gate Shift Up (+), H-gate Shift Down (-) */
+.tc-gear-arc { pointer-events: none; }
+.tc-round {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+}
+.tc-round svg { width: 28px; height: 28px; }
+.tc-clutch {
+  left: calc(max(26px, env(safe-area-inset-left)) + 148px);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 144px);
+}
+.tc-shift-up {
+  left: calc(max(26px, env(safe-area-inset-left)) + 214px);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 144px);
+}
+.tc-shift-down {
+  left: calc(max(26px, env(safe-area-inset-left)) + 236px);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 74px);
+}
+
+/* Bottom-right: Handbrake (upper-left), Brake (⌄), tall Gas (⌃) */
+.tc-pedal-group { pointer-events: none; }
+.tc-handbrake {
+  width: 60px;
+  height: 60px;
+  right: calc(max(20px, env(safe-area-inset-right)) + 106px);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 124px);
+}
+.tc-handbrake.active {
+  background: rgba(255, 79, 66, 0.56);
+  border-color: #ffb2aa;
+}
+.tc-pedal {
+  border-radius: 16px;
+}
+.tc-brake {
+  width: 82px;
+  height: 82px;
+  right: calc(max(20px, env(safe-area-inset-right)) + 98px);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 8px);
+}
+.tc-brake svg { width: 34px; height: 34px; }
+.tc-gas {
+  width: 82px;
+  height: 168px;
+  right: calc(max(20px, env(safe-area-inset-right)) + 4px);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 8px);
+}
+.tc-gas svg { width: 36px; height: 36px; }
+.tc-pedal.active { transform: scale(0.96); }
+
+/* Top-left compact utility icon buttons (Pause, Camera, Engine) */
+.tc-top-icons { pointer-events: none; }
+.tc-util {
+  width: 42px;
+  height: 42px;
+  top: calc(max(12px, env(safe-area-inset-top)) + 4px);
+}
+.tc-util svg { width: 20px; height: 20px; }
+#touch-pause { left: calc(max(14px, env(safe-area-inset-left)) + 4px); }
+.tc-util[data-action="camera"] { left: calc(max(14px, env(safe-area-inset-left)) + 54px); }
+.tc-util[data-action="engine"] { left: calc(max(14px, env(safe-area-inset-left)) + 104px); }
+.tc-util[data-action="engine"][aria-pressed="false"] {
+  border-color: rgba(169, 224, 95, 0.72);
+  color: var(--lime);
+}
+
+/* Touch landscape fit-to-screen HUD layout (keeps bottom completely clear for thumbs!) */
+@media (hover: none) and (pointer: coarse) {
+  #touch-controls.active { display: block; }
+  .key-hints, .gappin-key-line, #hud .hud-btn-row, #hud .hud-mini-row, .hud-stats { display: none !important; }
+  #hud .hud-tl {
+    top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+    left: calc(max(14px, env(safe-area-inset-left)) + 4px);
+  }
+  .mode-timer-card { padding: 5px 11px 6px; }
+  .mode-timer { font-size: 20px; }
+  #hud .hud-tr {
+    top: calc(max(10px, env(safe-area-inset-top)) + 2px);
+    right: calc(max(14px, env(safe-area-inset-right)) + 4px);
+  }
+  #minimap { display: none; }
+  .gappin-telemetry-pill {
+    left: auto;
+    bottom: auto;
+    top: calc(max(10px, env(safe-area-inset-top)) + 2px);
+    right: calc(max(14px, env(safe-area-inset-right)) + 4px);
+    min-width: 158px;
+    padding: 7px 11px 6px;
+  }
+  .telem-speed span { font-size: 26px; }
+  .dial-gear { font-size: 22px; }
+  .telem-pedals, .telem-foot { display: none; }
+  .score-card {
+    bottom: auto;
+    top: calc(max(10px, env(safe-area-inset-top)) + 74px);
+    right: calc(max(14px, env(safe-area-inset-right)) + 4px);
+    min-width: 126px;
+    padding: 6px 10px;
+  }
+  .score-value { font-size: 20px; }
+  .gap-popup { top: 54px; }
+  .run-hint { top: 14px; font-size: 10px; }
+  .cockpit-overlay.active ~ #hud #run-hint { top: 146px; }
+  .cockpit-overlay.active ~ #hud #message { top: 112px; }
+  .setup-overlay .gappin-shell { padding: 12px max(18px, env(safe-area-inset-right)) 12px max(18px, env(safe-area-inset-left)); }
+}
+
+/* Compact phone landscape title screen fit-to-screen */
+@media (max-height: 480px) {
+  .gappin-shell { padding: 10px max(18px, env(safe-area-inset-right)) 10px max(18px, env(safe-area-inset-left)); gap: 6px; }
+  .gappin-brand h1 { font-size: 22px; }
+  .brand-bar { margin: 3px 0 2px; }
+  .brand-sub { font-size: 9px; }
+  .gappin-left-stack { width: min(290px, 100%); gap: 4px; margin: 0; }
+  .cta-drive { padding: 8px 14px; }
+  .cta-left strong { font-size: 16px; }
+  .stack-btn { padding: 6px 12px; }
+  .stack-btn strong { font-size: 12px; }
+  .stack-btn small { display: none; }
+  .clutch-assist-card { padding: 6px 10px; margin-top: 2px; }
+  .clutch-assist-copy small { font-size: 9px; line-height: 1.25; }
+  .gappin-road-bar { gap: 5px; }
+  .road-pill { padding: 4px 8px; font-size: 10px; }
+  .map-thumb { padding: 4px 8px 4px 5px; font-size: 10px; }
+  .thumb-swatch { width: 18px; height: 14px; }
+}
 
 @media (max-width: 900px) {
   .gappin-key-line, .key-hints { display: none; }
-  .cockpit-wheel { width: 260px; height: 260px; bottom: -92px; }
+  .cockpit-wheel { width: 250px; height: 250px; bottom: -92px; }
   .cockpit-gauges { margin-bottom: 42px; }
-  .analog-dial { width: 88px; height: 88px; }
+  .analog-dial { width: 84px; height: 84px; }
 }
-@media (max-width: 600px) {
-  .hud-stats, #minimap { display: none; }
-  .gappin-telemetry-pill { min-width: 170px; left: 10px; bottom: 10px; padding: 8px 11px; }
-  .telem-speed span { font-size: 26px; }
-  .score-card { right: 10px; bottom: 10px; min-width: 118px; padding: 8px 11px; }
-  .score-value { font-size: 22px; }
-  .touch-pause { display: block; }
-  #touch-controls.active { display: flex; }
-}
-@media (hover: none) and (pointer: coarse) {
-  #touch-controls.active { display: flex; }
+@media (max-height: 430px) and (hover: none) {
+  .tc-diamond { width: 72px; height: 72px; }
+  .tc-diamond[data-control="steerRight"] { left: calc(max(22px, env(safe-area-inset-left)) + 104px); }
+  .tc-round { width: 52px; height: 52px; }
+  .tc-clutch { left: calc(max(22px, env(safe-area-inset-left)) + 132px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 128px); }
+  .tc-shift-up { left: calc(max(22px, env(safe-area-inset-left)) + 192px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 128px); }
+  .tc-shift-down { left: calc(max(22px, env(safe-area-inset-left)) + 212px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 64px); }
+  .tc-handbrake { right: calc(max(16px, env(safe-area-inset-right)) + 96px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); }
+  .tc-brake { width: 72px; height: 72px; right: calc(max(16px, env(safe-area-inset-right)) + 90px); }
+  .tc-gas { width: 74px; height: 150px; }
 }

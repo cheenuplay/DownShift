@@ -70,6 +70,48 @@
           </article>
         </div>
 
+        <section class="panel notifications-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">BROADCAST ENGINE</p>
+              <h2>Push notifications</h2>
+            </div>
+            <span class="refresh-state">Shown live inside web &amp; Android APK</span>
+          </div>
+          <form id="notify-form" class="notify-form">
+            <div class="notify-row">
+              <label>Title
+                <input id="notify-title" type="text" maxlength="80" placeholder="New update v2.0.2 out!" required />
+              </label>
+              <label>Level
+                <select id="notify-level">
+                  <option value="info">Info</option>
+                  <option value="update">Update</option>
+                  <option value="warning">Warning</option>
+                  <option value="alert">Alert</option>
+                </select>
+              </label>
+              <label>Expires (hours, 0 = never)
+                <input id="notify-expires" type="number" min="0" max="720" value="0" />
+              </label>
+            </div>
+            <label>Message
+              <textarea id="notify-message" rows="2" maxlength="400" placeholder="What should players see?" required></textarea>
+            </label>
+            <div class="notify-row">
+              <label>Button label (optional)
+                <input id="notify-cta-label" type="text" maxlength="32" placeholder="Download APK" />
+              </label>
+              <label>Button HTTPS link (optional)
+                <input id="notify-cta-url" type="url" maxlength="300" placeholder="https://github.com/cheenuplay/DownShift/releases" />
+              </label>
+              <button class="button primary" type="submit">Push notification</button>
+            </div>
+          </form>
+          <p id="notify-dev-message" class="message" aria-live="polite"></p>
+          <div id="notify-list" class="feedback-list"></div>
+        </section>
+
         <section class="panel feedback-panel">
           <div class="section-heading">
             <div>

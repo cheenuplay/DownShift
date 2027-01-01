@@ -31,6 +31,18 @@ interface FeedbackItem {
   createdAt: number;
 }
 
+interface DevNotificationItem {
+  id: number;
+  title: string;
+  message: string;
+  level: 'info' | 'update' | 'warning' | 'alert';
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  active: boolean;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
 interface Heartbeat {
   clientId: string;
   ipV4: string | null;
@@ -588,12 +600,13 @@ async function refreshDashboard(): Promise<void> {
         detail.textContent = 'Unable to retrieve system health.';
         detail.classList.remove('hidden');
       });
-    const [stats, heartbeats, bans, rateLimits, feedback] = await Promise.all([
+    const [stats, heartbeats, bans, rateLimits, feedback, notifications] = await Promise.all([
       dashboardJson<DashboardStats>('/api/dev/stats'),
       dashboardJson<Heartbeat[]>('/api/dev/heartbeats'),
       dashboardJson<IpBan[]>('/api/dev/bans'),
       dashboardJson<RateLimit[]>('/api/dev/rate-limits'),
       dashboardJson<FeedbackItem[]>('/api/dev/feedback').catch(() => [] as FeedbackItem[]),
+      dashboardJson<DevNotificationItem[]>('/api/dev/notifications').catch(() => [] as DevNotificationItem[]),
     ]);
     await healthRequest;
     renderStats(stats);
@@ -601,6 +614,7 @@ async function refreshDashboard(): Promise<void> {
     renderBans(bans);
     renderRateLimits(rateLimits);
     renderFeedbackList(feedback);
+    renderDevNotifications(notifications);
     refreshState.textContent =
       `Updated ${new Date().toLocaleTimeString()} · refreshes every 10 seconds`;
   } catch (error) {
@@ -709,6 +723,134 @@ logoutButton.addEventListener('click', () => {
     showLogin();
   }).catch(() => {
     refreshState.textContent = 'Unable to log out. Check your connection and retry.';
+  });
+});
+
+const notifyForm = element<HTMLFormElement>('notify-form');
+const notifyTitleInput = element<HTMLInputElement>('notify-title');
+const notifyMessageInput = element<HTMLTextAreaElement>('notify-message');
+const notifyLevelInput = element<HTMLSelectElement>('notify-level');
+const notifyExpiresInput = element<HTMLInputElement>('notify-expires');
+const notifyCtaLabelInput = element<HTMLInputElement>('notify-cta-label');
+const notifyCtaUrlInput = element<HTMLInputElement>('notify-cta-url');
+const notifyDevMessage = element<HTMLElement>('notify-dev-message');
+const notifyList = element<HTMLElement>('notify-list');
+
+function renderDevNotifications(items: DevNotificationItem[]): void {
+  notifyList.replaceChildren();
+  if (items.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-row';
+    empty.textContent = 'No notifications pushed yet.';
+    notifyList.append(empty);
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement('article');
+    card.className = 'feedback-card';
+
+    const top = document.createElement('div');
+    top.className = 'feedback-card-top';
+    const badges = document.createElement('div');
+    badges.className = 'feedback-badges';
+    const levelBadge = document.createElement('span');
+    levelBadge.className = `kind-badge notify-level-${item.level}`;
+    levelBadge.textContent = item.level;
+    const stateBadge = document.createElement('span');
+    stateBadge.className = `kind-badge ${item.active ? 'notify-active' : 'notify-paused'}`;
+    stateBadge.textContent = item.active ? 'active' : 'paused';
+    badges.append(levelBadge, stateBadge);
+
+    const time = document.createElement('span');
+    time.className = 'relative-time';
+    time.textContent = item.expiresAt
+      ? `${formatRelativeTime(item.createdAt)} · exp ${new Date(item.expiresAt).toLocaleDateString()}`
+      : `${formatRelativeTime(item.createdAt)} · never expires`;
+    top.append(badges, time);
+
+    const heading = document.createElement('strong');
+    heading.className = 'notify-card-title';
+    heading.textContent = item.title;
+
+    const text = document.createElement('p');
+    text.className = 'feedback-text';
+    text.textContent = item.message;
+
+    const actions = document.createElement('div');
+    actions.className = 'feedback-meta-row';
+    if (item.ctaUrl) {
+      const link = document.createElement('a');
+      link.href = item.ctaUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.className = 'notify-link-preview';
+      link.textContent = `${item.ctaLabel || 'Open link'} →`;
+      actions.append(link);
+    }
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'button secondary copy-button';
+    toggleBtn.textContent = item.active ? 'Pause' : 'Resume';
+    toggleBtn.addEventListener('click', () => {
+      void fetch('/api/dev/notifications/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, active: !item.active }),
+      }).then(() => refreshDashboard());
+    });
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'button danger copy-button';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => {
+      if (!window.confirm('Delete this notification?')) return;
+      void fetch('/api/dev/notifications/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id }),
+      }).then(() => refreshDashboard());
+    });
+    actions.append(toggleBtn, delBtn);
+
+    card.append(top, heading, text, actions);
+    notifyList.append(card);
+  }
+}
+
+notifyForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  notifyDevMessage.textContent = '';
+  const payload = {
+    title: notifyTitleInput.value.trim(),
+    message: notifyMessageInput.value.trim(),
+    level: notifyLevelInput.value,
+    expiresInHours: Number(notifyExpiresInput.value) || 0,
+    ctaLabel: notifyCtaLabelInput.value.trim() || null,
+    ctaUrl: notifyCtaUrlInput.value.trim() || null,
+  };
+  void fetch('/api/dev/notifications', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).then(async (response) => {
+    if (response.status === 401) {
+      showLogin('Your session expired. Enter the phrase again.');
+      return;
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => null) as { error?: string } | null;
+      notifyDevMessage.textContent = data?.error ?? 'Unable to push notification.';
+      return;
+    }
+    notifyDevMessage.textContent = 'Notification pushed live!';
+    notifyTitleInput.value = '';
+    notifyMessageInput.value = '';
+    notifyCtaLabelInput.value = '';
+    notifyCtaUrlInput.value = '';
+    notifyExpiresInput.value = '0';
+    await refreshDashboard();
+  }).catch(() => {
+    notifyDevMessage.textContent = 'Unable to reach notifications API.';
   });
 });
 

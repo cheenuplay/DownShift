@@ -3,10 +3,13 @@ import {
   type BanDuration,
   type BanRecord,
   type CreateFeedbackInput,
+  type CreateNotificationInput,
   type FeedbackKind,
   type FeedbackRecord,
   type FeedbackStatus,
   type HeartbeatRecord,
+  type NotificationLevel,
+  type NotificationRecord,
   type RateLimitRecord,
   type RecentSeed,
   type SeedStats,
@@ -43,6 +46,36 @@ interface SupabaseFeedbackRow {
   tags: string[] | null;
   status: string;
   created_at: string;
+}
+
+interface SupabaseNotificationRow {
+  id: number;
+  title: string;
+  message: string;
+  level: string;
+  cta_label: string | null;
+  cta_url: string | null;
+  active: boolean;
+  expires_at: string | null;
+  created_at: string;
+}
+
+function mapNotification(row: SupabaseNotificationRow): NotificationRecord {
+  const level: NotificationLevel =
+    row.level === 'update' || row.level === 'warning' || row.level === 'alert'
+      ? row.level
+      : 'info';
+  return {
+    id: numberValue(row.id, 'notification id'),
+    title: row.title,
+    message: row.message,
+    level,
+    ctaLabel: row.cta_label,
+    ctaUrl: row.cta_url,
+    active: Boolean(row.active),
+    expiresAt: row.expires_at ? timestampValue(row.expires_at, 'notification expiry') : null,
+    createdAt: timestampValue(row.created_at, 'notification timestamp'),
+  };
 }
 
 type SupabaseResult<T> = {
@@ -426,6 +459,68 @@ export class SupabaseSeedStore implements SeedStore {
   async deleteFeedback(id: number): Promise<void> {
     await this.run('delete feedback', () => this.client()
       .from('feedback')
+      .delete()
+      .eq('id', id));
+  }
+
+  async getActiveNotifications(now: number, limit: number): Promise<NotificationRecord[]> {
+    const nowIso = new Date(now).toISOString();
+    const rows = await this.run('select active notifications', () => this.client()
+      .from('notifications')
+      .select('id,title,message,level,cta_label,cta_url,active,expires_at,created_at')
+      .eq('active', true)
+      .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+      .order('created_at', { ascending: false })
+      .limit(limit));
+    return mapResponse('map active notifications', () => requiredRows(rows, 'notifications').map(mapNotification));
+  }
+
+  async getAllNotifications(limit: number): Promise<NotificationRecord[]> {
+    const rows = await this.run('select notifications', () => this.client()
+      .from('notifications')
+      .select('id,title,message,level,cta_label,cta_url,active,expires_at,created_at')
+      .order('created_at', { ascending: false })
+      .limit(limit));
+    return mapResponse('map notifications', () => requiredRows(rows, 'notifications').map(mapNotification));
+  }
+
+  async createNotification(input: CreateNotificationInput): Promise<NotificationRecord> {
+    const row = await this.run('insert notification', () => this.client()
+      .from('notifications')
+      .insert({
+        title: input.title,
+        message: input.message,
+        level: input.level,
+        cta_label: input.ctaLabel,
+        cta_url: input.ctaUrl,
+        active: true,
+        expires_at: input.expiresAt === null ? null : new Date(input.expiresAt).toISOString(),
+        created_at: new Date(input.createdAt).toISOString(),
+      })
+      .select('id,title,message,level,cta_label,cta_url,active,expires_at,created_at')
+      .single());
+    return mapResponse('map create notification response', () => {
+      if (!row) throw new Error('Supabase response has no created notification row');
+      return mapNotification(row);
+    });
+  }
+
+  async setNotificationActive(id: number, active: boolean): Promise<NotificationRecord> {
+    const row = await this.run('update notification', () => this.client()
+      .from('notifications')
+      .update({ active })
+      .eq('id', id)
+      .select('id,title,message,level,cta_label,cta_url,active,expires_at,created_at')
+      .single());
+    return mapResponse('map update notification response', () => {
+      if (!row) throw new Error('Supabase response has no updated notification row');
+      return mapNotification(row);
+    });
+  }
+
+  async deleteNotification(id: number): Promise<void> {
+    await this.run('delete notification', () => this.client()
+      .from('notifications')
       .delete()
       .eq('id', id));
   }

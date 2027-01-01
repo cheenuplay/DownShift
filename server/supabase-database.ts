@@ -50,6 +50,18 @@ type FeedbackRow = {
   created_at: string;
 };
 
+type NotificationRow = {
+  id: number;
+  title: string;
+  message: string;
+  level: string;
+  cta_label: string | null;
+  cta_url: string | null;
+  active: boolean;
+  expires_at: string | null;
+  created_at: string;
+};
+
 export interface SupabaseDatabase {
   public: {
     Tables: {
@@ -123,6 +135,31 @@ export interface SupabaseDatabase {
           map_code?: string | null;
           tags?: string[];
           status?: string;
+          created_at?: string;
+        }
+      >;
+      notifications: Table<
+        NotificationRow,
+        {
+          id?: number;
+          title: string;
+          message: string;
+          level?: string;
+          cta_label?: string | null;
+          cta_url?: string | null;
+          active?: boolean;
+          expires_at?: string | null;
+          created_at?: string;
+        },
+        {
+          id?: number;
+          title?: string;
+          message?: string;
+          level?: string;
+          cta_label?: string | null;
+          cta_url?: string | null;
+          active?: boolean;
+          expires_at?: string | null;
           created_at?: string;
         }
       >;

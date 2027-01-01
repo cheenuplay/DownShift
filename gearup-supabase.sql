@@ -79,6 +79,22 @@ create index if not exists feedback_ip_idx         on public.feedback (ip_v4);
 create index if not exists feedback_tags_idx       on public.feedback using gin (tags);
 
 -- ============================================================
+-- 6. notifications : developer-pushed in-game & APK announcements
+-- ============================================================
+create table if not exists public.notifications (
+  id          bigint generated always as identity primary key,
+  title       text        not null check (char_length(title) between 1 and 80),
+  message     text        not null check (char_length(message) between 1 and 400),
+  level       text        not null default 'info' check (level in ('info', 'update', 'warning', 'alert')),
+  cta_label   text        check (cta_label is null or char_length(cta_label) <= 32),
+  cta_url     text        check (cta_url is null or char_length(cta_url) <= 300),
+  active      boolean     not null default true,
+  expires_at  timestamptz,
+  created_at  timestamptz not null default now()
+);
+create index if not exists notifications_active_idx on public.notifications (active, created_at desc);
+
+-- ============================================================
 -- Convenience view: bans that are in force right now
 -- ============================================================
 create or replace view public.active_bans
@@ -242,12 +258,13 @@ alter table public.heartbeat    enable row level security;
 alter table public.banned_ips   enable row level security;
 alter table public.rate_limits  enable row level security;
 alter table public.feedback     enable row level security;
+alter table public.notifications enable row level security;
 
 revoke all on table public.seed_log, public.heartbeat, public.banned_ips,
-                    public.rate_limits, public.feedback, public.active_bans
+                    public.rate_limits, public.feedback, public.notifications, public.active_bans
   from public, anon, authenticated;
 grant all on table public.seed_log, public.heartbeat, public.banned_ips,
-                   public.rate_limits, public.feedback, public.active_bans
+                   public.rate_limits, public.feedback, public.notifications, public.active_bans
   to service_role;
 
 revoke all on function

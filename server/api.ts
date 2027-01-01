@@ -164,11 +164,12 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       return;
     }
 
-    // Allow Capacitor Android WebView origins to reach the 3 public gameplay endpoints
+    // Allow Capacitor Android WebView origins to reach the public gameplay endpoints
     const isPublicGameEndpoint =
       pathname === '/api/seed' ||
       pathname === '/api/heartbeat' ||
-      pathname === '/api/feedback';
+      pathname === '/api/feedback' ||
+      pathname === '/api/notifications';
     if (isPublicGameEndpoint) {
       const origin = firstHeaderValue(req.headers.origin);
       if (
@@ -178,7 +179,7 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
       ) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       }
       if (req.method === 'OPTIONS') {
@@ -188,6 +189,12 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
     }
 
     const store = options.store;
+
+    if (pathname === '/api/notifications' && req.method === 'GET') {
+      const items = await store.getActiveNotifications(now(), 10);
+      sendJson(res, 200, items);
+      return;
+    }
 
     if (pathname === '/api/seed' && req.method === 'POST') {
       const requestAddress = getAddressKey(req, options.vercelDeployment);
@@ -588,6 +595,113 @@ export function createApiMiddleware(options: ApiOptions): ApiMiddleware {
           now(),
         );
         sendJson(res, 201, created);
+        return;
+      }
+      if (pathname === '/api/dev/notifications' && req.method === 'GET') {
+        const items = await store.getAllNotifications(50);
+        sendJson(res, 200, items);
+        return;
+      }
+      if (pathname === '/api/dev/notifications' && req.method === 'POST') {
+        const requestAddress = getAddressKey(req, options.vercelDeployment);
+        if (!await store.hitRateLimit(
+          `admin:${requestAddress.key}`,
+          RATE_LIMIT_POLICY.admin.limit,
+          RATE_LIMIT_POLICY.admin.windowSeconds,
+          now(),
+        )) {
+          failureResponse(res, 429, 'Too many administrative requests');
+          return;
+        }
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid notification request');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const title = typeof body?.title === 'string' ? body.title.trim() : '';
+        const message = typeof body?.message === 'string' ? body.message.trim() : '';
+        const rawLevel = body?.level;
+        const level = rawLevel === 'update' || rawLevel === 'warning' || rawLevel === 'alert'
+          ? rawLevel
+          : 'info';
+        const ctaLabelRaw = typeof body?.ctaLabel === 'string' ? body.ctaLabel.trim() : '';
+        const ctaUrlRaw = typeof body?.ctaUrl === 'string' ? body.ctaUrl.trim() : '';
+        const expiresInHours = typeof body?.expiresInHours === 'number' && Number.isFinite(body.expiresInHours)
+          ? body.expiresInHours
+          : 0;
+        if (title.length < 1 || title.length > 80 || message.length < 1 || message.length > 400) {
+          failureResponse(res, 400, 'Title (1-80) and message (1-400) are required');
+          return;
+        }
+        if (ctaUrlRaw && !/^https:\/\//i.test(ctaUrlRaw)) {
+          failureResponse(res, 400, 'Action link must start with https://');
+          return;
+        }
+        if (ctaLabelRaw.length > 32 || ctaUrlRaw.length > 300) {
+          failureResponse(res, 400, 'CTA label or URL is too long');
+          return;
+        }
+        const current = now();
+        const expiresAt = expiresInHours > 0 ? current + expiresInHours * 3_600_000 : null;
+        const created = await store.createNotification({
+          title,
+          message,
+          level,
+          ctaLabel: ctaLabelRaw || null,
+          ctaUrl: ctaUrlRaw || null,
+          expiresAt,
+          createdAt: current,
+        });
+        sendJson(res, 201, created);
+        return;
+      }
+      if (pathname === '/api/dev/notifications/toggle' && req.method === 'POST') {
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid notification toggle');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const id = typeof body?.id === 'number' && Number.isInteger(body.id) && body.id > 0 ? body.id : 0;
+        const active = typeof body?.active === 'boolean' ? body.active : null;
+        if (!id || active === null) {
+          failureResponse(res, 400, 'Invalid notification toggle');
+          return;
+        }
+        const updated = await store.setNotificationActive(id, active);
+        sendJson(res, 200, updated);
+        return;
+      }
+      if (pathname === '/api/dev/notifications/delete' && req.method === 'POST') {
+        let bodyValue: unknown;
+        try {
+          bodyValue = await readJsonBody(req);
+        } catch (error) {
+          if (error instanceof RequestBodyError) {
+            failureResponse(res, error.statusCode, 'Invalid notification delete');
+            return;
+          }
+          throw error;
+        }
+        const body = objectBody(bodyValue);
+        const id = typeof body?.id === 'number' && Number.isInteger(body.id) && body.id > 0 ? body.id : 0;
+        if (!id) {
+          failureResponse(res, 400, 'Invalid notification delete');
+          return;
+        }
+        await store.deleteNotification(id);
+        sendEmpty(res, 204);
         return;
       }
       if (pathname === '/api/dev/unban' && req.method === 'POST') {

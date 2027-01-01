@@ -34,6 +34,7 @@ import { CabinRig } from './cabin-rig';
 import { GappingScorer, TRAFFIC_TIERS, type GameMode, type TrafficTier } from './gapping-score';
 import { GappingSfx } from './gapping-sfx';
 import { apiUrl } from './api-url';
+import { startNotificationEngine } from './notifications';
 import { VEHICLE_RIDE_HEIGHT } from './vehicles';
 import { BillboardManager } from './billboards';
 import { DEFAULT_SOUND_PROFILE } from './car-presets';
@@ -497,6 +498,7 @@ const actions: UiActions = {
   },
 };
 initializeUi(drivetrain, actions);
+startNotificationEngine();
 traffic.setDensity(trafficDensity);
 traffic.setOncomingDensity(oncomingDensity);
 void billboards.reset(track.seed, track);
