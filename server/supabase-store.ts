@@ -464,15 +464,16 @@ export class SupabaseSeedStore implements SeedStore {
   }
 
   async getActiveNotifications(now: number, limit: number): Promise<NotificationRecord[]> {
-    const nowIso = new Date(now).toISOString();
     const rows = await this.run('select active notifications', () => this.client()
       .from('notifications')
       .select('id,title,message,level,cta_label,cta_url,active,expires_at,created_at')
       .eq('active', true)
-      .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
       .order('created_at', { ascending: false })
-      .limit(limit));
-    return mapResponse('map active notifications', () => requiredRows(rows, 'notifications').map(mapNotification));
+      .limit(Math.max(limit * 3, 30)));
+    return mapResponse('map active notifications', () => requiredRows(rows, 'notifications')
+      .map(mapNotification)
+      .filter((item) => item.expiresAt === null || item.expiresAt > now)
+      .slice(0, limit));
   }
 
   async getAllNotifications(limit: number): Promise<NotificationRecord[]> {
